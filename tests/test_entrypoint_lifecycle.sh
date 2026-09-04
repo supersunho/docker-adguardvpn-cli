@@ -212,6 +212,28 @@ test_kill_switch_has_no_blind_startup_sleep() {
     fi
 }
 
+# Test 12: the kill-switch periodic summary prints exactly once per boundary
+test_killswitch_summary_prints_once_per_cycle() {
+    local killswitch="${PROJECT_DIR}/scripts/killswitch.sh"
+    # The main loop must contain exactly one ks_print_summary call site.
+    # A duplicated block prints the summary twice on every 20th check.
+    # shellcheck disable=SC2016 # pattern intentionally matches literal shell syntax
+    local summary_pattern='ks_print_summary "$TOTAL_CHECKS"'
+    # shellcheck disable=SC2016 # pattern intentionally matches literal shell syntax
+    local boundary_pattern='if [ $((TOTAL_CHECKS % 20)) -eq 0 ]; then'
+    local call_sites
+    call_sites=$(grep -cF "$summary_pattern" "$killswitch" || true)
+    call_sites="${call_sites:-0}"
+
+    if [ "${call_sites}" -eq 1 ] && grep -q -F "$boundary_pattern" "$killswitch"; then
+        echo "  PASS: kill-switch summary prints once per 20-check boundary"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: expected exactly 1 ks_print_summary call site, found ${call_sites}"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 # Test 9: data directory creation fails fast and reports the actual UID:GID
 test_data_directory_permission_failure_is_actionable() {
     local entrypoint="${PROJECT_DIR}/scripts/docker-entrypoint.sh"
@@ -544,6 +566,8 @@ echo ""
 test_kill_switch_exits_without_polling_delay
 echo ""
 test_kill_switch_has_no_blind_startup_sleep
+echo ""
+test_killswitch_summary_prints_once_per_cycle
 echo ""
 test_data_directory_permission_failure_is_actionable
 echo ""
