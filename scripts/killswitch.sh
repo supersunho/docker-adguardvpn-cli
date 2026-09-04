@@ -159,8 +159,4 @@ while true; do
     if [ $((TOTAL_CHECKS % 20)) -eq 0 ]; then
         ks_print_summary "$TOTAL_CHECKS" "$_KS_LEAK_COUNT" "$UPTIME"
     fi
-
-    if [ $((TOTAL_CHECKS % 20)) -eq 0 ]; then
-        ks_print_summary "$TOTAL_CHECKS" "$_KS_LEAK_COUNT" "$UPTIME"
-    fi
 done
