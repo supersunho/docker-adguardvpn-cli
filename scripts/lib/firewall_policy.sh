@@ -108,11 +108,22 @@ fw_policy_error_count() {
 # Field helpers
 # ---------------------------------------------------------------------------
 
+# _fw_policy_field <rule> <key> [destination] — optionally write to a caller variable.
 _fw_policy_field() {
-    local rule="$1" key="$2" token
+    local rule="$1" key="$2" field_destination="${3:-}" token
+    if [ -n "$field_destination" ]; then
+        printf -v "$field_destination" '%s' ''
+    fi
     for token in $rule; do
         case "$token" in
-            "$key"=*) printf '%s' "${token#*=}"; return 0 ;;
+            "$key"=*)
+                if [ -n "$field_destination" ]; then
+                    printf -v "$field_destination" '%s' "${token#*=}"
+                else
+                    printf '%s' "${token#*=}"
+                fi
+                return 0
+                ;;
         esac
     done
     return 1
@@ -437,17 +448,17 @@ fw_policy_check_syntax() {
     done
 
     local id class proto family dst ports iface identity stage guard conntrack
-    id=$(_fw_policy_field "$rule" id)
-    class=$(_fw_policy_field "$rule" class)
-    proto=$(_fw_policy_field "$rule" proto)
-    family=$(_fw_policy_field "$rule" family)
-    dst=$(_fw_policy_field "$rule" dst)
-    ports=$(_fw_policy_field "$rule" ports)
-    iface=$(_fw_policy_field "$rule" iface)
-    identity=$(_fw_policy_field "$rule" identity)
-    stage=$(_fw_policy_field "$rule" stage)
-    guard=$(_fw_policy_field "$rule" guard)
-    conntrack=$(_fw_policy_field "$rule" conntrack)
+    _fw_policy_field "$rule" id id
+    _fw_policy_field "$rule" class class
+    _fw_policy_field "$rule" proto proto
+    _fw_policy_field "$rule" family family
+    _fw_policy_field "$rule" dst dst
+    _fw_policy_field "$rule" ports ports
+    _fw_policy_field "$rule" iface iface
+    _fw_policy_field "$rule" identity identity
+    _fw_policy_field "$rule" stage stage
+    _fw_policy_field "$rule" guard guard
+    _fw_policy_field "$rule" conntrack conntrack
 
     case "$id" in
         [a-z]*) ;;
@@ -516,7 +527,7 @@ fw_policy_check_syntax() {
 
     if [ "$proto" = "icmp" ] || [ "$proto" = "icmpv6" ]; then
         local types
-        types=$(_fw_policy_field "$rule" icmp_types) || {
+        _fw_policy_field "$rule" icmp_types types || {
             fw_policy_error "SYNTAX_ICMP_TYPES" "$id" "icmp_types required"; return 1
         }
         local t
@@ -539,17 +550,17 @@ fw_policy_check_syntax() {
 fw_policy_check_semantics() {
     local rule="$1"
     local id class proto family dst ports iface identity stage guard conntrack
-    id=$(_fw_policy_field "$rule" id)
-    class=$(_fw_policy_field "$rule" class)
-    proto=$(_fw_policy_field "$rule" proto)
-    family=$(_fw_policy_field "$rule" family)
-    dst=$(_fw_policy_field "$rule" dst)
-    ports=$(_fw_policy_field "$rule" ports)
-    iface=$(_fw_policy_field "$rule" iface)
-    identity=$(_fw_policy_field "$rule" identity)
-    stage=$(_fw_policy_field "$rule" stage)
-    guard=$(_fw_policy_field "$rule" guard)
-    conntrack=$(_fw_policy_field "$rule" conntrack)
+    _fw_policy_field "$rule" id id
+    _fw_policy_field "$rule" class class
+    _fw_policy_field "$rule" proto proto
+    _fw_policy_field "$rule" family family
+    _fw_policy_field "$rule" dst dst
+    _fw_policy_field "$rule" ports ports
+    _fw_policy_field "$rule" iface iface
+    _fw_policy_field "$rule" identity identity
+    _fw_policy_field "$rule" stage stage
+    _fw_policy_field "$rule" guard guard
+    _fw_policy_field "$rule" conntrack conntrack
 
     # --- identity is never UID/GID -----------------------------------------
     case "$identity" in
@@ -776,7 +787,7 @@ fw_policy_validate_batch() {
     while IFS= read -r rule; do
         [ -n "$rule" ] || continue
         fw_policy_validate_rule "$rule" || return 1
-        id=$(_fw_policy_field "$rule" id)
+        _fw_policy_field "$rule" id id
         if [ -n "${ids[$id]:-}" ]; then
             fw_policy_error "SEM_DUPLICATE_ID" "$id" "duplicate rule id"
             return 1
