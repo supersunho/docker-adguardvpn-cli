@@ -92,15 +92,15 @@ Published releases include multi-architecture manifests for Linux `amd64`, `arm6
 
 ### UAT and platform status
 
-**WAITING_FOR_UAT. Production release is on hold.** Use the isolated ARM64 candidate for user acceptance testing. [User Acceptance Guide](USER-ACCEPTANCE-GUIDE.md)
+**Production release is on hold.** The local candidate built from `1e37d366b6` uses AdGuard VPN CLI `v1.8.3`. Follow the [User Acceptance Guide](USER-ACCEPTANCE-GUIDE.md) to test the candidate image for your platform.
 
-| Platform | Clean candidate build | Runtime evidence |
+| Platform | Local build | Runtime evidence for this candidate |
 | --- | --- | --- |
-| `linux/arm64` | Passed | The clean candidate passed startup, firewall bootstrap and pre-auth admission smoke. The previous accepted candidate passed live TUN and SOCKS IPv4/IPv6 egress and direct-egress denial, DoH, TUN automatic reconnect, and gateway lifecycle admission checks. |
-| `linux/amd64` | Passed on Docker Desktop | Native preventive firewall passed on an x86_64 host (cgroup v2, `/dev/net/tun`): preflight, gateway allow, workload direct-egress denial and pre-auth admission `70`. |
-| `linux/arm/v7` | Passed under QEMU on an x86_64 builder; real device NOT_RUN | Gateway communication, workload denial and TUN payload receipt passed. Actual TUN TCP/DoH transfer failed in the QEMU guest (SLIRP and local listeners also failed), so ARMv7 real-device verification remains NOT_RUN. |
+| `linux/arm64` | Passed | CLI and nftables smoke checks passed on ARM64. Pre-auth admission returned `70`. |
+| `linux/amd64` | Passed | CLI and nftables smoke checks passed under Docker Desktop emulation. Pre-auth admission returned `70`. |
+| `linux/arm/v7` | Passed | Live TUN IPv4 tests passed in Docker on an ARM64 host with AArch32 execution and in a 32-bit ARM QEMU guest using TAP. Both allowed workload admission, carried HTTPS through `tun0`, resolved DNS over UDP and TCP, and blocked direct workload HTTPS on `eth0`. |
 
-Restart or recreate requires browser device authorization; pre-auth admission returns `70`. Live SOCKS automatic reconnect and Smart Failover passed on ARM64. **Production release remains on hold** pending final release approval; ARMv7 real-device verification is a separate follow-up.
+The three-platform CI build and testing on physical ARMv7 hardware are pending. The ARMv7 live tests above cover TUN IPv4. Restart or recreate may require browser device authorization. Pre-auth admission returns `70`.
 
 ### Persistence Options
 

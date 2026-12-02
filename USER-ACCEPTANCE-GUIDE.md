@@ -1,15 +1,28 @@
 # Docker AdGuard VPN CLI 사용자 인수 테스트
 
-이 가이드는 로컬 ARM64 후보 `adguardvpn-cli:task007-polish-arm64`와 CLI `v1.8.3`을 사용한다. 이미지의 정확한 ID는 `FINAL-POLISH-REPORT.md`에서 확인한다. 별도 Linux Docker 호스트로 옮길 때는 빌드 호스트에서 `docker save adguardvpn-cli:task007-polish-arm64 -o candidate.tar`, 대상에서 `docker load -i candidate.tar`를 실행한 후 ID를 대조한다. Colima를 사용할 경우 `DOCKER_CONTEXT=colima`를 설정한다. 아래 명령은 격리된 테스트 Docker 엔진에서 실행한다.
+이 가이드는 격리된 Linux Docker 환경에서 릴리스 후보를 시험하는 절차다. 시험할 플랫폼의 이미지 아카이브, 같은 후보의 소스 아카이브, 각 체크섬 파일을 새 시험 디렉터리에 둔다. 아래 ARM64 예시의 플랫폼·파일명·이미지 태그를 시험 대상에 맞춰 함께 선택한다.
+
+```bash
+export UAT_PLATFORM=linux/arm64 # linux/amd64 또는 linux/arm/v7도 선택 가능
+archive=arm64-image.tar.gz
+sha256sum -c "$archive.sha256" committed-source.tar.gz.sha256
+docker load -i "$archive"
+export UAT_IMAGE=adguardvpn-cli:local-rc-1e37d366b6-arm64
+docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$UAT_IMAGE"
+tar -xzf committed-source.tar.gz
+```
+
+`UAT_IMAGE`에는 `docker load`가 표시한 태그를 지정한다. 이미지 ID와 커밋 라벨은 후보와 함께 전달받은 값과 대조한다. 아래 명령을 같은 셸에서 실행한다.
 
 ## 1. 기본 배포
 
-새 디렉터리에서 `compose.yaml`과 `uat.env`를 작성한다. 프로젝트 이름 `adguard-uat`가 이미 사용 중이면 다른 이름을 선택한다. 시험에서는 전용 `auth` 볼륨만 사용한다.
+같은 시험 디렉터리에 `compose.yaml`과 `uat.env`를 작성한다. 프로젝트 이름 `adguard-uat`가 이미 사용 중이면 다른 이름을 선택한다. 시험에서는 전용 `auth` 볼륨만 사용한다.
 
 ```yaml
 services:
   gateway:
-    image: adguardvpn-cli:task007-polish-arm64
+    image: ${UAT_IMAGE:?Set UAT_IMAGE to the loaded candidate tag}
+    platform: ${UAT_PLATFORM:?Set UAT_PLATFORM to the candidate platform}
     pull_policy: never
     restart: "no"
     env_file: uat.env
@@ -73,14 +86,14 @@ uat up -d --wait --wait-timeout 900
 
 ## 4. Workload admission 및 확인
 
-ZIP에서 꺼낸 소스의 호스트 스크립트 경로를 `admit`에 지정한다. 이 예제는 후보 이미지에 포함된 `curl`과 `dig`를 사용한다.
+시험 디렉터리에 풀어 둔 후보 소스의 호스트 스크립트를 `admit`에 지정한다. 이 예제는 후보 이미지에 포함된 `curl`과 `dig`를 사용한다.
 
 ```bash
-admit=/absolute/path/to/source/scripts/admit-workload.sh
+admit="$PWD/source/scripts/admit-workload.sh"
 gateway=$(uat ps -q gateway)
 docker create --name adguard-uat-client --network "container:$gateway" \
-  --restart=no --cap-drop ALL --entrypoint sleep \
-  adguardvpn-cli:task007-polish-arm64 infinity
+  --platform "$UAT_PLATFORM" --pull never --restart=no --cap-drop ALL \
+  --entrypoint sleep "$UAT_IMAGE" infinity
 bash "$admit" "$gateway" adguard-uat-client
 ```
 
@@ -96,16 +109,17 @@ SOCKS 확인에서는 프록시로 HTTPS 요청을 보낸다.
 docker exec adguard-uat-client curl --noproxy '' --proxy socks5h://127.0.0.1:1080 -sS -I --max-time 8 https://1.1.1.1/
 ```
 
-두 모드 모두 `eth0` 직접 HTTPS는 응답하지 않아야 한다. DNS 쿼리는 실제 답변을 반환해야 한다. IPv6가 구성된 호스트에서는 HTTPS URL을 `'https://[2606:4700:4700::1111]/'`로 바꿔 같은 동작을 확인할 수 있다.
+두 모드 모두 워크로드에서 `eth0`에 바인딩한 직접 HTTPS 요청은 실패해야 한다. UDP·TCP DNS 조회는 각각 실제 답변을 반환해야 한다. IPv6가 구성된 호스트에서는 HTTPS URL을 `'https://[2606:4700:4700::1111]/'`로 바꿔 별도로 확인할 수 있다.
 
 ```bash
 docker exec adguard-uat-client curl --noproxy '*' --interface eth0 -sS -I --max-time 8 https://1.1.1.1/
 docker exec adguard-uat-client dig @1.1.1.1 example.com A +time=3 +tries=1 +noall +answer
+docker exec adguard-uat-client dig @1.1.1.1 example.com A +tcp +time=3 +tries=1 +noall +answer
 ```
 
 admission은 gateway의 live 방화벽 정책과 로컬 DNS 리스너 상태를 확인한다. DNS upstream 응답은 위 조회에서 따로 확인한다. `ADGUARD_FIREWALL_DOH`가 비어 있으면 TCP/UDP DNS를 사용한다. Docker embedded resolver만 보이고 custom DNS를 끈 경우에는 DoH를 설정하거나 전용 데이터 볼륨에 VPN 경로로 접근 가능한 resolver를 담은 `firewall-dns.upstream` 파일을 제공한다.
 
-TUN 자동 재연결을 평가하려면 `ADGUARD_AUTO_RECONNECT=true` 상태에서 격리 gateway에 `uat exec -T gateway adguardvpn-cli disconnect`를 한 번 실행한다. gateway 로그와 위 TUN HTTPS 명령으로 같은 컨테이너가 자동 복구하는지 확인한다. Smart Failover와 SOCKS 자동 재연결은 이전 실환경 검증 범위 밖이다.
+TUN 자동 재연결을 평가하려면 `ADGUARD_AUTO_RECONNECT=true` 상태에서 격리 gateway에 `uat exec -T gateway adguardvpn-cli disconnect`를 한 번 실행한다. gateway 로그와 위 TUN HTTPS 명령으로 같은 컨테이너가 자동 복구하는지 확인한다. SOCKS와 자동 재연결은 [최신 ARMv7 후보의 실환경 검증 범위](README.md#uat-and-platform-status) 밖이다.
 
 ## 5. Restart, recreate 및 복귀
 
@@ -128,4 +142,6 @@ TUN 자동 재연결을 평가하려면 `ADGUARD_AUTO_RECONNECT=true` 상태에�
 
 기존 `ADGUARD_TUN_ROUTING_MODE=TUN_ONLY` 또는 `PROXY_ONLY` 값은 배포의 라우팅 책임에 맞춰 `AUTO`, `SCRIPT`, `NONE` 중 하나로 바꾼다. 일반 TUN 설치 예제는 `AUTO`를 사용한다.
 
-예방 방화벽은 Linux Docker 엔진의 cgroup v2와 nftables `socket cgroupv2`, gateway의 host cgroup namespace와 `NET_ADMIN`이 필요하다. TUN은 추가로 `/dev/net/tun`이 필요하다. ARM64는 격리 UAT 대상이다. Native AMD64 방화벽 실행은 BLOCKED이며 ARMv7 실환경 실행은 NOT_RUN이다. 자동 재인증 여부는 INCONCLUSIVE다. 플랫폼별 빌드 판정은 `FINAL-POLISH-REPORT.md`에 있다.
+예방 방화벽은 Linux Docker 엔진의 cgroup v2와 nftables `socket cgroupv2`, gateway의 host cgroup namespace와 `NET_ADMIN`이 필요하다. TUN은 추가로 앱 사용자가 열 수 있는 `/dev/net/tun`이 필요하다.
+
+ARMv7 후보의 TUN IPv4 검증은 두 환경에서 통과했다. 첫 번째는 32비트 ARM 바이너리를 직접 실행하는 ARM64 호스트의 AArch32 Docker 환경이다. 두 번째는 32비트 ARM 커널이 부팅된 QEMU+TAP 게스트다. QEMU 게스트에서는 `/dev/net/tun`이 앱 사용자에게 열려 있는 상태에서 통과했다. 물리 ARMv7 장비 검증과 세 아키텍처 CI 빌드는 남아 있다. [플랫폼별 검증 현황](README.md#uat-and-platform-status)
