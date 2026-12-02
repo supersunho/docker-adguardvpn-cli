@@ -30,7 +30,7 @@ AUTH_FAILURE_FILE="${DATA_DIR}/.auth-failures"
 
 _authentication_is_available() {
     local status_output status_exit=0
-    status_output="$(adguardvpn-cli status 2>&1)" || status_exit=$?
+    status_output="$(rc_cli_run 5 status 2>&1)" || status_exit=$?
 
     # If the CLI exited with an error, authentication is definitely unavailable.
     # Previously this function returned "authenticated" when exit code was non-zero
@@ -52,52 +52,39 @@ _clear_auth_failures() {
     rm -f "$AUTH_FAILURE_FILE" 2>/dev/null || true
 }
 
-_reset_auth_data() {
-    if [ -z "$DATA_DIR" ] || [ "$DATA_DIR" = "/" ]; then
+_clear_cli_auth_config() {
+    if [ -z "$DATA_DIR" ] || [ "$DATA_DIR" = / ]; then
         log_force ERROR "Refusing to reset an unsafe authentication data path"
         return 1
     fi
-
-    # When the opt-in persistent identity is enabled, preserve the
-    # DATA_DIR/identity subtree (mode 0700/0600) so the container keeps
-    # its MAC identity across auth resets.  Browser re-authentication is
-    # still required because OAuth/CLI session data is removed below.
-    local identity_preserved=false
-    if [ "${ADGUARD_PERSISTENT_IDENTITY:-false}" = "true" ] && \
-       [ -e "${DATA_DIR}/identity" ]; then
-        local identity_stash
-        identity_stash="$(mktemp -d)" || identity_stash=""
-        if [ -n "$identity_stash" ] && \
-           mv "${DATA_DIR}/identity" "${identity_stash}/identity"; then
-            identity_preserved=true
-        else
-            log_force WARN "Could not stash persistent identity for preservation; reset will remove it"
-            [ -n "$identity_stash" ] && rm -rf "$identity_stash"
-        fi
-    fi
-
-    if ! find "$DATA_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; then
-        log_force ERROR "Could not reset authentication data in ${DATA_DIR}"
-        # Best-effort restore of stashed identity before bailing out.
-        if [ "$identity_preserved" = true ] && [ -n "${identity_stash:-}" ]; then
-            mv "${identity_stash}/identity" "${DATA_DIR}/identity" 2>/dev/null || true
-            rm -rf "$identity_stash" 2>/dev/null || true
-        fi
+    # CLI v1.8.3 stores its pending device code in this file. The wrapper
+    # reapplies its managed CLI settings after login.
+    if ! rm -f -- "$DATA_DIR/adguardvpn-cli.conf"; then
+        log_force ERROR "Could not clear the CLI authentication configuration"
         return 1
     fi
+}
 
-    if [ "$identity_preserved" = true ] && [ -n "${identity_stash:-}" ]; then
-        if ! mv "${identity_stash}/identity" "${DATA_DIR}/identity"; then
-            log_force ERROR "Could not restore persistent identity after reset"
-            rm -rf "$identity_stash" 2>/dev/null || true
-            return 1
-        fi
-        rm -rf "$identity_stash" 2>/dev/null || true
+_reset_auth_data() {
+    _clear_cli_auth_config || return 1
+    if ! rm -f -- "$DATA_DIR/session.json"; then
+        log_force ERROR "Could not reset the saved VPN session"
+        return 1
+    fi
+    if [ "${ADGUARD_PERSISTENT_IDENTITY:-false}" != true ] &&
+       ! rm -rf -- "$DATA_DIR/identity"; then
+        log_force ERROR "Could not remove the disabled persistent identity"
+        return 1
+    fi
+    if ! rm -f -- "$AUTH_FAILURE_FILE"; then
+        log_force ERROR "Could not clear the authentication failure count"
+        return 1
+    fi
+    if [ "${ADGUARD_PERSISTENT_IDENTITY:-false}" = true ]; then
         log_force WARN "Authentication data reset; persistent identity preserved. Browser authentication is still required."
     else
         log_force WARN "Authentication data reset. A new browser authentication is required."
     fi
-    return 0
 }
 
 _record_auth_failure() {
@@ -113,24 +100,26 @@ _record_auth_failure() {
 
     failure_count=$((failure_count + 1))
 
-    if [ "$failure_count" -ge "$ADGUARD_AUTH_RESET_AFTER_FAILURES" ]; then
-        _reset_auth_data
-        return $?
-    fi
-
     # Atomically write the counter using temp-file-and-rename to prevent
     # partial or interleaved reads from concurrent processes.
     if ! printf '%s\n' "$failure_count" > "${AUTH_FAILURE_FILE}.tmp" 2>/dev/null; then
         log_force ERROR "Could not write auth failure count (disk full?)"
         return 1
     fi
-    mv -f "${AUTH_FAILURE_FILE}.tmp" "$AUTH_FAILURE_FILE" 2>/dev/null || true
+    if ! mv -f "${AUTH_FAILURE_FILE}.tmp" "$AUTH_FAILURE_FILE"; then
+        log_force ERROR "Could not commit the authentication failure count"
+        return 1
+    fi
+    if [ "$failure_count" -ge "$ADGUARD_AUTH_RESET_AFTER_FAILURES" ]; then
+        _reset_auth_data
+        return $?
+    fi
 
     log_force WARN "Authentication failure ${failure_count}/${ADGUARD_AUTH_RESET_AFTER_FAILURES}"
     return 0
 }
 
-_oauth_login() {
+_oauth_login_banner() {
     log_force INFO ""
     log_force INFO "=============================================="
     log_force INFO "      WEB AUTHENTICATION REQUIRED"
@@ -147,7 +136,10 @@ _oauth_login() {
     log_force INFO "longer used. Please authenticate via the URL."
     log_force INFO "=============================================="
     log_force INFO ""
+}
 
+_oauth_login_attempt() {
+    local remaining="${1:-${ADGUARD_AUTH_TIMEOUT:-900}}"
     local temp_file
     temp_file="$(mktemp /tmp/adguard-login-XXXXXX 2>/dev/null)" || temp_file="/tmp/adguard-login-$$"
 
@@ -160,9 +152,9 @@ _oauth_login() {
     sleep 3 &
     wait $! 2>/dev/null || true
 
-    # Device-code OAuth URLs typically expire after 900s (15 minutes).
-    # Default matches the upstream expiration; allow override via env var.
-    local timeout="${ADGUARD_AUTH_TIMEOUT:-900}"
+    # Each attempt is bounded by the remaining overall budget so a retry
+    # never extends the documented ADGUARD_AUTH_TIMEOUT wait.
+    local timeout="$remaining"
     local elapsed=0
     local url_printed=false
     local timed_out=false
@@ -212,25 +204,62 @@ _oauth_login() {
     rm -f "$temp_file" 2>/dev/null || true
 
     if [ "$timed_out" = true ]; then
-        log_force ERROR "Authentication timed out after ${timeout}s"
-        if [ "$url_printed" = true ]; then
-            _record_auth_failure || true
+        if [[ "$login_output" == *https://auth.adguard.io/device_code\?user_code=* ]]; then
+            log_force WARN "Device code expired after ${timeout}s; a new link is required."
+            return 2
         fi
-        return 1
+        return 3
     fi
 
     if [ "$login_exit" -ne 0 ]; then
-        log_force ERROR "adguardvpn-cli login failed (exit code: ${login_exit})"
-        if [ "$url_printed" = true ] || printf '%s\n' "$login_output" | grep -qiE \
-            'not logged in|authentication required|login required|unauthorized|session expired|invalid session'; then
-            _record_auth_failure || true
+        log_force WARN "adguardvpn-cli login failed (exit code: ${login_exit})"
+        if [[ "$login_output" == *https://auth.adguard.io/device_code\?user_code=* ]]; then
+            log_force WARN "Browser approval did not complete for the current device code."
+            return 2
         fi
-        return 1
+        return 3
     fi
 
     log_force INFO "Authentication completed successfully"
     _clear_auth_failures
     return 0
+}
+
+# Retry login within the overall timeout. Only attempts that issued a device
+# code require dropping the CLI's cached code before requesting another one.
+_oauth_login() {
+    local total="${ADGUARD_AUTH_TIMEOUT:-900}"
+    local window="${OAUTH_ATTEMPT_WINDOW:-180}"
+    local max_attempts="${OAUTH_MAX_ATTEMPTS:-$((total / window + 1))}"
+    local deadline=$((SECONDS + total)) attempt=0 remaining budget rc=0
+
+    _oauth_login_banner
+    while :; do
+        remaining=$((deadline - SECONDS))
+        if [ "$remaining" -le 0 ]; then
+            log_force ERROR "Authentication timed out after ${total}s"
+            _record_auth_failure || log_force ERROR "Could not finish authentication failure recovery"
+            return 1
+        fi
+        attempt=$((attempt + 1))
+        budget=$((remaining < window ? remaining : window))
+        rc=0
+        _oauth_login_attempt "$budget" || rc=$?
+        [ "$rc" -eq 0 ] && return 0
+        [[ "$rc" == 2 || "$rc" == 3 ]] || return 1
+        if [ "$attempt" -ge "$max_attempts" ]; then
+            log_force ERROR "Authentication failed after ${attempt} attempts"
+            _record_auth_failure || log_force ERROR "Could not finish authentication failure recovery"
+            return 1
+        fi
+        if [ "$rc" -eq 2 ] && ! _clear_cli_auth_config; then
+            _record_auth_failure || log_force ERROR "Could not finish authentication failure recovery"
+            return 1
+        fi
+        log_force WARN "Login attempt ${attempt}/${max_attempts} ended; retrying"
+        sleep 2 &
+        wait $! 2>/dev/null || true
+    done
 }
 
 # =============================================================================
@@ -253,7 +282,7 @@ fi
 
 if [ "${ADGUARD_AUTO_UPDATE,,}" = "true" ]; then
     log INFO "Updating AdGuard VPN CLI..."
-    adguardvpn-cli update -y
+    rc_cli_run 120 update -y
 fi
 
 # =============================================================================
@@ -265,10 +294,22 @@ log INFO "Configuring AdGuard VPN..."
 # Each config command has individual error handling so a single deprecated
 # or rejected option does not abort the entire initialization under set -e.
 # Exit codes are caught with || true and a WARN is logged instead.
+#
+# Exception: a rejected tun-routing-mode is a security-relevant silent no-op
+# (the configured mode would not be applied), so _config_set_required fails
+# closed with exit 78 instead of warning and continuing.
 _config_set() {
     local option="$1" value="$2"
-    adguardvpn-cli config set-"${option}" "${value}" 2>/dev/null || \
+    rc_cli_run 10 config set-"${option}" "${value}" 2>/dev/null || \
         log WARN "Config '${option}' rejected (adguardvpn-cli may have deprecated this option)"
+}
+
+_config_set_required() {
+    local option="$1" value="$2"
+    if ! rc_cli_run 10 config set-"${option}" "${value}" 2>/dev/null; then
+        log_force ERROR "Config '${option}' rejected for value '${value}' — refusing to continue"
+        exit 78
+    fi
 }
 
 _config_set "mode" "${ADGUARD_CONNECTION_TYPE,,}"
@@ -276,10 +317,14 @@ _config_set "update-channel" "$ADGUARD_UPDATE_CHANNEL"
 _config_set "show-hints" "$ADGUARD_SHOW_HINTS"
 _config_set "debug-logging" "$ADGUARD_DEBUG_LOGGING"
 _config_set "show-notifications" "$ADGUARD_SHOW_NOTIFICATIONS"
-_config_set "protocol" "$ADGUARD_PROTOCOL"
+if [ "$ADGUARD_PROTOCOL" = TCP ]; then
+    _config_set "protocol" http2
+else
+    _config_set "protocol" "${ADGUARD_PROTOCOL,,}"
+fi
 _config_set "post-quantum" "$ADGUARD_POST_QUANTUM"
 _config_set "telemetry" "$([ "${ADGUARD_TELEMETRY,,}" = true ] && echo "on" || echo "off")"
-_config_set "tun-routing-mode" "$ADGUARD_TUN_ROUTING_MODE"
+_config_set_required "tun-routing-mode" "$ADGUARD_TUN_ROUTING_MODE"
 
 if [ -n "$ADGUARD_BOUND_IF_OVERRIDE" ] && [ "$ADGUARD_BOUND_IF_OVERRIDE" != "" ]; then
     _config_set "bound-if-override" "$ADGUARD_BOUND_IF_OVERRIDE"
@@ -293,12 +338,12 @@ fi
 
 if [ "${ADGUARD_SET_SYSTEM_DNS,,}" = false ]; then
     log INFO "Disabling system DNS changes"
-    adguardvpn-cli config set-change-system-dns off
+    rc_cli_run 10 config set-change-system-dns off
 fi
 
 if [ "${ADGUARD_SEND_REPORTS,,}" = false ]; then
     log INFO "Disabling crash reporting"
-    adguardvpn-cli config set-crash-reporting off
+    rc_cli_run 10 config set-crash-reporting off
 fi
 
 # =============================================================================
@@ -334,7 +379,7 @@ fi
 # =============================================================================
 
 log INFO "Connecting to VPN (location: ${ADGUARD_CONNECTION_LOCATION})..."
-adguardvpn-cli connect -l "$ADGUARD_CONNECTION_LOCATION"
+rc_cli_run 60 connect -l "$ADGUARD_CONNECTION_LOCATION"
 
 log INFO "VPN connection established"
-adguardvpn-cli status
+rc_cli_run 5 status

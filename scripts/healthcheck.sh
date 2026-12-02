@@ -16,6 +16,12 @@ unset _HEALTHCHECK_DIR
 healthcheck_main() {
     config_bootstrap
 
+    if fw_mode_enabled; then
+        fw_runtime_admit
+        return $?
+    fi
+    [ "${1:-}" != --admission ] || return 70
+
     if ! is_socks_mode; then
         check_adguard_vpn_status
         return $?
@@ -38,5 +44,5 @@ healthcheck_main() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-    healthcheck_main
+    healthcheck_main "$@"
 fi

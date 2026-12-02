@@ -198,6 +198,8 @@ MOCK
     local result
     result=$(HOME=/tmp \
         ADGUARD_LOG_LEVEL=INFO \
+        MOCK_TIMEOUT=10 \
+        MOCK_MAX_ATTEMPTS=2 \
         PATH="$tmpdir:$saved_PATH" \
         bash "${PROJECT_DIR}/tests/lib/oauth_flow_harness.sh" 2>&1) || true
 
@@ -207,6 +209,55 @@ MOCK
         "adguardvpn-cli login failed" "$result"
 
     assert_not_contains "Should not say completed on failure" \
+        "Authentication completed successfully" "$result"
+
+    rm -rf "$tmpdir"
+}
+
+# ---------------------------------------------------------------------------
+# Test 5: An expired device-code approval is retried with a fresh link
+#
+# The CLI exits non-zero when its short approval window lapses. The wrapper
+# must not give up while ADGUARD_AUTH_TIMEOUT remains.
+
+test_expired_approval_is_retried() {
+    echo "# Test: expired approval issues a fresh link"
+
+    local tmpdir
+    tmpdir="$(mktemp -d /tmp/oauth-test-XXXXXX 2>/dev/null || echo /tmp/oauth-test-$$)"
+    mkdir -p "$tmpdir"
+
+    cat > "$tmpdir/adguardvpn-cli" <<'MOCK'
+#!/bin/bash
+count_file="${MOCK_COUNT_FILE:?}"
+n=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
+printf '%s\n' "$n" >"$count_file"
+echo "https://auth.adguard.io/device_code?user_code=EXPIRE-${n}"
+sleep 1
+exit 11
+MOCK
+    chmod +x "$tmpdir/adguardvpn-cli"
+
+    local saved_PATH="$PATH"
+    export PATH="$tmpdir:$saved_PATH"
+    export MOCK_COUNT_FILE="$tmpdir/count"
+
+    local result
+    result=$(HOME=/tmp \
+        ADGUARD_LOG_LEVEL=INFO \
+        MOCK_TIMEOUT=30 \
+        MOCK_MAX_ATTEMPTS=2 \
+        PATH="$tmpdir:$saved_PATH" \
+        bash "${PROJECT_DIR}/tests/lib/oauth_flow_harness.sh" 2>&1) || true
+
+    export PATH="$saved_PATH"
+    unset MOCK_COUNT_FILE
+
+    assert_contains "First link shown" "user_code=EXPIRE-1" "$result"
+    assert_contains "Fresh link issued after expiry" "user_code=EXPIRE-2" "$result"
+    assert_contains "Bounded attempt failure reported" \
+        "Authentication failed after 2 attempts" "$result"
+    assert_not_contains "Expired approval is not a success" \
         "Authentication completed successfully" "$result"
 
     rm -rf "$tmpdir"
@@ -228,6 +279,8 @@ echo ""
 test_timeout_is_rejected
 echo ""
 test_failure_is_detected
+echo ""
+test_expired_approval_is_retried
 echo ""
 
 echo "=========================================="

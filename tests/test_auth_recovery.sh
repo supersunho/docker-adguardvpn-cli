@@ -29,6 +29,11 @@ test_auth_failures_reset_data_on_threshold() {
     local data_dir="${test_dir}/data"
     mkdir -p "$data_dir"
     printf '%s\n' 'session' > "${data_dir}/session.json"
+    printf '%s\n' 'CLI configuration fixture' > "${data_dir}/adguardvpn-cli.conf"
+    printf '%s\n' '192.0.2.53' > "${data_dir}/firewall-dns.upstream"
+    printf '%s\n' '192.168.1.0/24' > "${data_dir}/firewall-lan.allow"
+    printf '%s\n' 'curl' > "${data_dir}/ip_method.txt"
+    printf '%s\n' 'custom setting' > "${data_dir}/custom.conf"
 
     export DATA_DIR="$data_dir"
     export AUTH_FAILURE_FILE="${data_dir}/.auth-failures"
@@ -37,7 +42,7 @@ test_auth_failures_reset_data_on_threshold() {
 
     source "${PROJECT_DIR}/scripts/lib/logging.sh"
     # shellcheck disable=SC1090
-    source <(sed -n '/^_reset_auth_data() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
+    source <(sed -n '/^_clear_cli_auth_config() {/,/^}/p; /^_reset_auth_data() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
     # shellcheck disable=SC1090
     source <(sed -n '/^_record_auth_failure() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
 
@@ -47,10 +52,80 @@ test_auth_failures_reset_data_on_threshold() {
     assert_equals "second authentication failure is recorded" "2" "$(cat "$AUTH_FAILURE_FILE")"
     _record_auth_failure
 
-    local remaining
-    remaining=$(find "$DATA_DIR" -mindepth 1 -maxdepth 1 -print -quit)
-    assert_equals "third authentication failure resets persisted data" "" "$remaining"
+    assert_equals "threshold removes CLI session" "absent" "$([[ -e $DATA_DIR/session.json ]] && echo present || echo absent)"
+    assert_equals "threshold removes CLI auth configuration" "absent" "$([[ -e $DATA_DIR/adguardvpn-cli.conf ]] && echo present || echo absent)"
+    assert_equals "threshold clears the failure counter" "absent" "$([[ -e $AUTH_FAILURE_FILE ]] && echo present || echo absent)"
+    assert_equals "DNS upstream survives reset" '192.0.2.53' "$(cat "$DATA_DIR/firewall-dns.upstream" 2>/dev/null || true)"
+    assert_equals "LAN allowlist survives reset" '192.168.1.0/24' "$(cat "$DATA_DIR/firewall-lan.allow" 2>/dev/null || true)"
+    assert_equals "IP detection setting survives reset" curl "$(cat "$DATA_DIR/ip_method.txt" 2>/dev/null || true)"
+    assert_equals "other persisted settings survive reset" 'custom setting' "$(cat "$DATA_DIR/custom.conf" 2>/dev/null || true)"
 
+    rm -rf "$test_dir"
+}
+
+test_oauth_retry_keeps_settings_and_failure_count() {
+    local test_dir rc=0
+    test_dir=$(mktemp -d)
+    if (
+        DATA_DIR="$test_dir"; AUTH_FAILURE_FILE="$DATA_DIR/.auth-failures"
+        ADGUARD_AUTH_TIMEOUT=20; OAUTH_ATTEMPT_WINDOW=10; OAUTH_MAX_ATTEMPTS=3
+        ADGUARD_AUTH_RESET_AFTER_FAILURES=3; ADGUARD_PERSISTENT_IDENTITY=false
+        mkdir "$DATA_DIR/identity"
+        printf '1\n' > "$AUTH_FAILURE_FILE"
+        touch "$DATA_DIR/adguardvpn-cli.conf" "$DATA_DIR/session.json" \
+            "$DATA_DIR/firewall-dns.upstream" "$DATA_DIR/identity/mac"
+        # shellcheck disable=SC1090
+        source <(sed -n '/^_clear_auth_failures() {/,/^_oauth_login_banner() {/p' "$PROJECT_DIR/scripts/init.sh" | sed '$d')
+        # shellcheck disable=SC1090
+        source <(sed -n '/^_oauth_login() {/,/^}/p' "$PROJECT_DIR/scripts/init.sh")
+        # shellcheck disable=SC2329  # Called by the sourced login loop.
+        _oauth_login_banner() { :; }
+        # shellcheck disable=SC2329  # Called by the sourced login loop.
+        _oauth_login_attempt() {
+            if [ ! -f "$DATA_DIR/attempt" ]; then
+                printf '1\n' > "$DATA_DIR/attempt"
+                return 3
+            fi
+            if [ "$(cat "$DATA_DIR/attempt")" = 1 ]; then
+                [ -f "$DATA_DIR/adguardvpn-cli.conf" ] || return 99
+                printf '2\n' > "$DATA_DIR/attempt"
+                return 2
+            fi
+            [[ ! -e $DATA_DIR/adguardvpn-cli.conf && -f $DATA_DIR/session.json &&
+                -f $DATA_DIR/firewall-dns.upstream && -f $DATA_DIR/identity/mac &&
+                $(cat "$AUTH_FAILURE_FILE") == 1 ]] || return 99
+            touch "$DATA_DIR/retry-verified"
+            return 2
+        }
+        if _oauth_login; then exit 99; fi
+        [[ -f $DATA_DIR/retry-verified && $(cat "$AUTH_FAILURE_FILE" 2>/dev/null) == 2 ]]
+    ); then :; else rc=$?; fi
+    assert_equals "retry clears only session and counts one total failure" 0 "$rc"
+    rm -rf "$test_dir"
+}
+
+test_oauth_retry_stops_if_code_cleanup_fails() {
+    local test_dir rc=0
+    test_dir=$(mktemp -d)
+    if (
+        DATA_DIR="$test_dir"; AUTH_FAILURE_FILE="$DATA_DIR/.auth-failures"
+        ADGUARD_AUTH_TIMEOUT=20; OAUTH_ATTEMPT_WINDOW=10; OAUTH_MAX_ATTEMPTS=2
+        ADGUARD_AUTH_RESET_AFTER_FAILURES=1
+        mkdir "$DATA_DIR/adguardvpn-cli.conf"
+        touch "$DATA_DIR/firewall-lan.allow"
+        # shellcheck disable=SC1090
+        source <(sed -n '/^_clear_auth_failures() {/,/^_oauth_login_banner() {/p' "$PROJECT_DIR/scripts/init.sh" | sed '$d')
+        # shellcheck disable=SC1090
+        source <(sed -n '/^_oauth_login() {/,/^}/p' "$PROJECT_DIR/scripts/init.sh")
+        # shellcheck disable=SC2329  # Called by the sourced login loop.
+        _oauth_login_banner() { :; }
+        # shellcheck disable=SC2329  # Called by the sourced login loop.
+        _oauth_login_attempt() { printf 'attempt\n' >> "$DATA_DIR/attempts"; return 2; }
+        if _oauth_login; then exit 99; fi
+        [[ $(cat "$DATA_DIR/attempts") == attempt && $(cat "$AUTH_FAILURE_FILE") == 1 &&
+            -f $DATA_DIR/firewall-lan.allow ]]
+    ); then :; else rc=$?; fi
+    assert_equals "failed code cleanup stops retry and preserves threshold count" 0 "$rc"
     rm -rf "$test_dir"
 }
 
@@ -93,8 +168,9 @@ test_persistent_identity_preserved_on_optin_reset() {
     ADGUARD_PERSISTENT_IDENTITY=true \
     bash -c "
         source '${PROJECT_DIR}/scripts/lib/logging.sh'
+        AUTH_FAILURE_FILE=\"\$DATA_DIR/.auth-failures\"
         # shellcheck disable=SC1090
-        source <(sed -n '/^_reset_auth_data() {/,/^}/p' '${PROJECT_DIR}/scripts/init.sh')
+        source <(sed -n '/^_clear_cli_auth_config() {/,/^}/p; /^_reset_auth_data() {/,/^}/p' '${PROJECT_DIR}/scripts/init.sh')
         _reset_auth_data
     "
     local rc=$?
@@ -137,8 +213,9 @@ test_persistent_identity_removed_on_optout_reset() {
     ADGUARD_PERSISTENT_IDENTITY=false \
     bash -c "
         source '${PROJECT_DIR}/scripts/lib/logging.sh'
+        AUTH_FAILURE_FILE=\"\$DATA_DIR/.auth-failures\"
         # shellcheck disable=SC1090
-        source <(sed -n '/^_reset_auth_data() {/,/^}/p' '${PROJECT_DIR}/scripts/init.sh')
+        source <(sed -n '/^_clear_cli_auth_config() {/,/^}/p; /^_reset_auth_data() {/,/^}/p' '${PROJECT_DIR}/scripts/init.sh')
         _reset_auth_data
     "
     local rc=$?
@@ -180,6 +257,8 @@ echo "=========================================="
 echo ""
 
 test_auth_failures_reset_data_on_threshold
+test_oauth_retry_keeps_settings_and_failure_count
+test_oauth_retry_stops_if_code_cleanup_fails
 test_auth_detection_does_not_use_runtime_pid_file
 test_init_does_not_clear_socks_auth_before_configuration
 test_persistent_identity_preserved_on_optin_reset

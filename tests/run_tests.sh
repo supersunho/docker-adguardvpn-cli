@@ -33,7 +33,8 @@ run_shellcheck() {
     local errors=0
 
     while IFS= read -r -d '' script; do
-        if shellcheck -x -P "$(dirname "$script")" "$script" 2>&1; then
+        # Older ShellCheck versions need the CI severity on the command line.
+        if shellcheck --severity=error -x -P "$(dirname "$script")" "$script" 2>&1; then
             echo "  OK: ${script}"
         else
             echo "  FAIL: ${script}"

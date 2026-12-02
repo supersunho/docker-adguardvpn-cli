@@ -37,6 +37,14 @@ for _module in \
     killswitch_state.sh \
     killswitch_detector.sh \
     killswitch_actions.sh \
+    firewall_policy.sh \
+    firewall_apply.sh \
+    firewall_endpoints.sh \
+    firewall_mode.sh \
+    firewall_lifecycle.sh \
+    reconnect.sh \
+    firewall_dns.sh \
+    firewall_runtime.sh \
 ; do
     _path="${_LIB_DIR}/${_module}"
     if [ -f "$_path" ]; then

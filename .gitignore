@@ -166,3 +166,4 @@ docker-compose.override.yml
 *.md
 .*.md
 !.README.md
+!USER-ACCEPTANCE-GUIDE.md

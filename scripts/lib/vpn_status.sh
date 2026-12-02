@@ -17,7 +17,11 @@ check_adguard_vpn_status() {
     fi
 
     local status
-    status=$(adguardvpn-cli status 2>/dev/null) || true
+    if declare -F rc_cli_run >/dev/null; then
+        status=$(rc_cli_run 5 status 2>/dev/null) || return 1
+    else
+        status=$(adguardvpn-cli status 2>/dev/null) || return 1
+    fi
 
     ## Word-boundary match via POSIX character classes (avoids GNU-only \b).
     ## Normalize the status before matching so the caller's `nocasematch`

@@ -1,0 +1,131 @@
+# Docker AdGuard VPN CLI 사용자 인수 테스트
+
+이 가이드는 로컬 ARM64 후보 `adguardvpn-cli:task007-polish-arm64`와 CLI `v1.8.3`을 사용한다. 이미지의 정확한 ID는 `FINAL-POLISH-REPORT.md`에서 확인한다. 별도 Linux Docker 호스트로 옮길 때는 빌드 호스트에서 `docker save adguardvpn-cli:task007-polish-arm64 -o candidate.tar`, 대상에서 `docker load -i candidate.tar`를 실행한 후 ID를 대조한다. Colima를 사용할 경우 `DOCKER_CONTEXT=colima`를 설정한다. 아래 명령은 격리된 테스트 Docker 엔진에서 실행한다.
+
+## 1. 기본 배포
+
+새 디렉터리에서 `compose.yaml`과 `uat.env`를 작성한다. 프로젝트 이름 `adguard-uat`가 이미 사용 중이면 다른 이름을 선택한다. 시험에서는 전용 `auth` 볼륨만 사용한다.
+
+```yaml
+services:
+  gateway:
+    image: adguardvpn-cli:task007-polish-arm64
+    pull_policy: never
+    restart: "no"
+    env_file: uat.env
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun:/dev/net/tun]
+    volumes:
+      - auth:/home/appuser/.local/share/adguardvpn-cli
+volumes:
+  auth:
+```
+
+```dotenv
+ADGUARD_CONNECTION_TYPE=TUN
+ADGUARD_CONNECTION_LOCATION=TOKYO
+ADGUARD_TUN_ROUTING_MODE=AUTO
+ADGUARD_PREVENTIVE_FIREWALL=false
+```
+
+```bash
+docker compose -p adguard-uat config --quiet
+docker compose -p adguard-uat up -d
+docker compose -p adguard-uat logs -f gateway
+```
+
+기기 인증 링크가 표시되면 브라우저에서 승인한다. 링크와 코드는 개인 로그에만 보관한다. 연결이 완료되면 `docker compose -p adguard-uat exec -T gateway adguardvpn-cli status`로 상태를 확인한다. 방화벽을 끈 기본 배포에는 host cgroup 설정이나 호스트 admission이 필요하지 않다.
+
+## 2. Preventive Firewall과 DoH
+
+gateway를 기동하기 전에 `uat.env`에서 방화벽을 켜고 DoH와 자동 재연결을 설정한다. 이 시험은 명시적인 DoH 설정을 사용한다.
+
+```dotenv
+ADGUARD_CONNECTION_TYPE=TUN
+ADGUARD_CONNECTION_LOCATION=TOKYO
+ADGUARD_TUN_ROUTING_MODE=AUTO
+ADGUARD_PREVENTIVE_FIREWALL=true
+ADGUARD_FIREWALL_DOH=https://cloudflare-dns.com/dns-query#1.1.1.1
+ADGUARD_AUTO_RECONNECT=true
+ADGUARD_RECONNECT_MAX_ATTEMPTS=3
+ADGUARD_RECONNECT_BACKOFF_SECONDS=5
+```
+
+`compose.firewall.yaml`을 작성한다.
+
+```yaml
+services:
+  gateway:
+    cgroup: host
+```
+
+```bash
+uat() { docker compose -p adguard-uat -f compose.yaml -f compose.firewall.yaml "$@"; }
+uat config --quiet
+uat up -d --wait --wait-timeout 900
+```
+
+인증이 필요한 경우 다른 터미널에서 같은 파일을 지정해 `logs -f gateway`를 연다. 또는 `uat up -d`를 먼저 실행해 인증을 완료한 다음 `uat up -d --wait --wait-timeout 900`을 실행한다. CLI가 세션을 재사용하지 못하면 새 링크가 표시될 수 있다.
+
+## 3. SOCKS 모드
+
+`uat.env`에서 `ADGUARD_CONNECTION_TYPE=SOCKS`, `ADGUARD_SOCKS5_HOST=127.0.0.1`, `ADGUARD_SOCKS5_PORT=1080`을 설정한다. 순수 SOCKS 환경에서는 기본 예제의 `devices` 항목을 제거할 수 있다. 예방 방화벽을 켜면 gateway의 `NET_ADMIN`과 `cgroup: host`는 계속 필요하다. 공유 네트워크의 workload는 `socks5h://127.0.0.1:1080`을 사용한다.
+
+## 4. Workload admission 및 확인
+
+ZIP에서 꺼낸 소스의 호스트 스크립트 경로를 `admit`에 지정한다. 이 예제는 후보 이미지에 포함된 `curl`과 `dig`를 사용한다.
+
+```bash
+admit=/absolute/path/to/source/scripts/admit-workload.sh
+gateway=$(uat ps -q gateway)
+docker create --name adguard-uat-client --network "container:$gateway" \
+  --restart=no --cap-drop ALL --entrypoint sleep \
+  adguardvpn-cli:task007-polish-arm64 infinity
+bash "$admit" "$gateway" adguard-uat-client
+```
+
+TUN 확인에서는 workload 네트워크에서 터널로 바인딩한 HTTPS가 응답하는지 확인한다. 아래 예시는 기본 터널 이름 `tun0`을 사용한다.
+
+```bash
+docker exec adguard-uat-client curl --noproxy '*' --interface tun0 -sS -I --max-time 8 https://1.1.1.1/
+```
+
+SOCKS 확인에서는 프록시로 HTTPS 요청을 보낸다.
+
+```bash
+docker exec adguard-uat-client curl --noproxy '' --proxy socks5h://127.0.0.1:1080 -sS -I --max-time 8 https://1.1.1.1/
+```
+
+두 모드 모두 `eth0` 직접 HTTPS는 응답하지 않아야 한다. DNS 쿼리는 실제 답변을 반환해야 한다. IPv6가 구성된 호스트에서는 HTTPS URL을 `'https://[2606:4700:4700::1111]/'`로 바꿔 같은 동작을 확인할 수 있다.
+
+```bash
+docker exec adguard-uat-client curl --noproxy '*' --interface eth0 -sS -I --max-time 8 https://1.1.1.1/
+docker exec adguard-uat-client dig @1.1.1.1 example.com A +time=3 +tries=1 +noall +answer
+```
+
+admission은 gateway의 live 방화벽 정책과 로컬 DNS 리스너 상태를 확인한다. DNS upstream 응답은 위 조회에서 따로 확인한다. `ADGUARD_FIREWALL_DOH`가 비어 있으면 TCP/UDP DNS를 사용한다. Docker embedded resolver만 보이고 custom DNS를 끈 경우에는 DoH를 설정하거나 전용 데이터 볼륨에 VPN 경로로 접근 가능한 resolver를 담은 `firewall-dns.upstream` 파일을 제공한다.
+
+TUN 자동 재연결을 평가하려면 `ADGUARD_AUTO_RECONNECT=true` 상태에서 격리 gateway에 `uat exec -T gateway adguardvpn-cli disconnect`를 한 번 실행한다. gateway 로그와 위 TUN HTTPS 명령으로 같은 컨테이너가 자동 복구하는지 확인한다. Smart Failover와 SOCKS 자동 재연결은 이전 실환경 검증 범위 밖이다.
+
+## 5. Restart, recreate 및 복귀
+
+- **Restart** — `docker stop adguard-uat-client`로 workload를 먼저 멈춘다. `uat restart gateway` 이후 새 인증 링크가 있으면 브라우저에서 승인한다. `uat exec -T gateway /opt/adguardvpn_cli/scripts/healthcheck.sh --admission`이 성공하면 기존 workload를 `bash "$admit" "$gateway" adguard-uat-client`로 다시 시작한다.
+- **Recreate** — workload를 먼저 멈추고 시험용 workload 컨테이너만 제거한다. `uat up -d --force-recreate gateway` 후 인증과 readiness를 확인한다. `gateway=$(uat ps -q gateway)`를 다시 실행한 뒤 새 ID에 연결된 workload를 §4대로 만든다. Gateway를 교체한 뒤 이전 참조는 admission에서 거부된다.
+- **복귀** — 시험 workload와 gateway를 멈춘다. `uat down`은 `-v` 없이 실행해 시험 볼륨을 보존한다. 기존 버전은 이전에 보존한 이미지 ID 또는 digest와 이전 Compose 및 설정으로 복귀한다. 원래 배포의 데이터 볼륨은 그 배포에서만 사용한다. 시험 볼륨을 운영 볼륨과 교환하지 않는다.
+
+호스트와 Docker daemon을 신뢰해야 한다. Workload는 gateway와 다른 cgroup에 두고 privileged, `NET_ADMIN`, `SYS_ADMIN`, Docker 소켓, 독립 restart 정책을 부여하지 않는다. 정책 손실을 감지하면 readiness는 닫히지만, 권한 있는 조작으로 규칙이 제거된 직후부터 감지까지 패킷 차단은 보장되지 않는다.
+
+## 6. 신규 설정과 지원 환경
+
+| 환경변수 | 기본값 | 용도 |
+|---|---|---|
+| `ADGUARD_PREVENTIVE_FIREWALL` | `false` | opt-in nftables 방화벽과 호스트 admission |
+| `ADGUARD_FIREWALL_ENDPOINTS` | 빈 값 | 식별된 gateway 트래픽에 추가 허용할 신뢰 VPN IPv4/IPv6 주소. 쉼표로 구분 |
+| `ADGUARD_FIREWALL_DOH` | 빈 값 | 선택 DoH resolver `https://host/path#bootstrap-IP`. TUN 또는 SOCKS 경로로 전송 |
+| `ADGUARD_AUTO_RECONNECT` | `false` | 일시적 연결 실패 후 제한된 재연결. 누출 또는 무결성 실패는 재시도하지 않음 |
+| `ADGUARD_RECONNECT_MAX_ATTEMPTS` | `3` | 재연결 최대 시도 수 `1–10` |
+| `ADGUARD_RECONNECT_BACKOFF_SECONDS` | `5` | 기본 재시도 대기 `1–60`초. 지수 증가하며 60초 상한 |
+
+기존 `ADGUARD_TUN_ROUTING_MODE=TUN_ONLY` 또는 `PROXY_ONLY` 값은 배포의 라우팅 책임에 맞춰 `AUTO`, `SCRIPT`, `NONE` 중 하나로 바꾼다. 일반 TUN 설치 예제는 `AUTO`를 사용한다.
+
+예방 방화벽은 Linux Docker 엔진의 cgroup v2와 nftables `socket cgroupv2`, gateway의 host cgroup namespace와 `NET_ADMIN`이 필요하다. TUN은 추가로 `/dev/net/tun`이 필요하다. ARM64는 격리 UAT 대상이다. Native AMD64 방화벽 실행은 BLOCKED이며 ARMv7 실환경 실행은 NOT_RUN이다. 자동 재인증 여부는 INCONCLUSIVE다. 플랫폼별 빌드 판정은 `FINAL-POLISH-REPORT.md`에 있다.

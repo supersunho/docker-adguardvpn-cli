@@ -152,8 +152,8 @@ _config_define_schema() {
 
     _config_add "ADGUARD_TUN_ROUTING_MODE" \
         "enum" "AUTO" \
-        "TUN routing mode (AUTO, TUN_ONLY, PROXY_ONLY)" \
-        "AUTO,TUN_ONLY,PROXY_ONLY"
+        "TUN routing mode (AUTO, SCRIPT, NONE)" \
+        "AUTO,SCRIPT,NONE"
 
     _config_add "ADGUARD_BOUND_IF_OVERRIDE" \
         "string" "" \
@@ -181,6 +181,34 @@ _config_define_schema() {
         "bounded_int" "30" \
         "Seconds to allow the VPN tunnel to establish before the status supervisor treats a not-connected check as failure" \
         "0,600"
+
+    _config_add "ADGUARD_PREVENTIVE_FIREWALL" \
+        "bool" "false" \
+        "Enable the preventive nftables firewall (default off; existing reactive kill-switch behavior is preserved)"
+
+    _config_add "ADGUARD_FIREWALL_ENDPOINTS" \
+        "string" "" \
+        "Comma-separated additional trusted IPv4/IPv6 VPN endpoint addresses (empty = discover CLI peers)" \
+        "" "true"
+
+    _config_add "ADGUARD_FIREWALL_DOH" \
+        "string" "" \
+        "Optional preventive firewall DoH upstream as https://host/path#bootstrap-IP" \
+        "" "true"
+
+    _config_add "ADGUARD_AUTO_RECONNECT" \
+        "bool" "false" \
+        "Enable bounded automatic reconnect on transient VPN failures (default off; leak and integrity failures never retry)"
+
+    _config_add "ADGUARD_RECONNECT_MAX_ATTEMPTS" \
+        "bounded_int" "3" \
+        "Maximum reconnect attempts before the container fails closed" \
+        "1,10"
+
+    _config_add "ADGUARD_RECONNECT_BACKOFF_SECONDS" \
+        "bounded_int" "5" \
+        "Base backoff in seconds between reconnect attempts (doubles each attempt, capped at 60)" \
+        "1,60"
 }
 
 # ---- Internal helpers -------------------------------------------------------
@@ -272,6 +300,10 @@ config_normalize() {
                 done
                 if [ "$found" = true ]; then
                     export "${key}=${canonical}"
+                elif [ "$key" = ADGUARD_TUN_ROUTING_MODE ] &&
+                    [[ ${val^^} = TUN_ONLY || ${val^^} = PROXY_ONLY ]]; then
+                    log ERROR "${key}: legacy value '${val}' is unsupported by AdGuard VPN CLI. Select AUTO, SCRIPT, or NONE according to who manages routes."
+                    err=1
                 else
                     log ERROR "${key}: must be one of ${_CONFIG_ENUM[$key]} (got '${val}')"
                     err=1

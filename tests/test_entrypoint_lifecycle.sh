@@ -344,6 +344,8 @@ export ADGUARD_USE_KILL_SWITCH=false
 # Source required libraries (using real files from project)
 source "${PROJECT_DIR}/scripts/lib/logging.sh"
 source "${PROJECT_DIR}/scripts/lib/vpn_status.sh"
+source "${PROJECT_DIR}/scripts/lib/firewall_mode.sh"
+source "${PROJECT_DIR}/scripts/lib/firewall_runtime.sh"
 source <(sed -n '/^supervise_vpn() {/,/^}/p' "${PROJECT_DIR}/scripts/docker-entrypoint.sh")
 
 # Start in background, print PID
@@ -850,7 +852,7 @@ test_helper_failure_exits_78_without_init_marker() {
     # starts at the `identity_rc=0` line and ends at (but does not
     # include) the `LOG_FILE=...` assignment, so the post-fail path is
     # the only exit.
-    local helper_range='172,178p'
+    local helper_range='/^_persistent_identity_apply_main() {/,/^}/p'
     local runner="${test_dir}/run_fail.sh"
     # Pre-process a copy of the entrypoint: replace the `[ -c /dev/net/tun ]`
     # check with `[ -e / ]` (always true on any POSIX system) so the TUN
@@ -912,7 +914,7 @@ test_helper_success_returns_zero_and_reaches_init_marker() {
     test_dir=$(mktemp -d)
     local marker="${test_dir}/init_marker"
     local entrypoint="${PROJECT_DIR}/scripts/docker-entrypoint.sh"
-    local helper_range='172,178p'
+    local helper_range='/^_persistent_identity_apply_main() {/,/^}/p'
     local runner="${test_dir}/run_ok.sh"
     # Test-only copy: swap the /dev/net/tun character-device check for an
     # always-true predicate so the TUN block exercises its chmod path on

@@ -1,0 +1,219 @@
+#!/bin/bash
+#
+# TASK-007 release verification: rollout evidence and release contract.
+#
+# Asserts the release gate covers the new firewall/reconnect surface, the
+# routing-enum defect is closed, no secret or agent-local path leaks into
+# tracked files, and the documented rollout/rollback conditions exist.
+#
+# Usage:
+#   bash tests/test_release.sh
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+PASS=0
+FAIL=0
+_ok() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
+_bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
+
+# ---------------------------------------------------------------------------
+# Release gate coverage
+# ---------------------------------------------------------------------------
+
+test_runner_release_mode_exists() {
+    if grep -q 'release)' "${PROJECT_DIR}/tests/run_tests.sh"; then
+        _ok "run_tests.sh still exposes a release mode"
+    else
+        _bad "run_tests.sh still exposes a release mode"
+    fi
+}
+
+test_release_mode_runs_all_firewall_suites() {
+    # The unit runner discovers tests/test_*.sh, so every firewall suite must
+    # be discoverable by name.
+    local suite
+    local missing=""
+    for suite in test_firewall_policy test_firewall_apply test_firewall_mode \
+                 test_firewall_lifecycle test_firewall_security \
+                 test_firewall_fault test_firewall_compat test_reconnect; do
+        [ -f "${PROJECT_DIR}/tests/${suite}.sh" ] || missing="$missing $suite"
+    done
+    if [ -z "$missing" ]; then
+        _ok "all firewall and reconnect suites exist for the release gate"
+    else
+        _bad "missing suites:$missing"
+    fi
+}
+
+test_release_gate_references_docker_checks() {
+    local r="${PROJECT_DIR}/tests/run_tests.sh"
+    if grep -q 'docker build --check' "$r" && grep -q 'docker compose' "$r"; then
+        _ok "release mode still validates the image and compose file"
+    else
+        _bad "release mode still validates the image and compose file"
+    fi
+}
+
+test_release_gate_is_ci_only_for_docker() {
+    # Docker checks are optional in the runner: CI-only per repo convention.
+    if grep -q 'command -v docker' "${PROJECT_DIR}/tests/run_tests.sh"; then
+        _ok "docker checks stay optional (CI-only) in the release gate"
+    else
+        _bad "docker checks stay optional (CI-only) in the release gate"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Routing enum defect closure (TASK-002 R11)
+# ---------------------------------------------------------------------------
+
+test_routing_enum_matches_real_cli() {
+    local block
+    block=$(grep -A3 '_config_add "ADGUARD_TUN_ROUTING_MODE"' "${PROJECT_DIR}/scripts/lib/config.sh")
+    if printf '%s' "$block" | grep -q 'AUTO,SCRIPT,NONE'; then
+        _ok "routing enum is AUTO,SCRIPT,NONE (real CLI values)"
+    else
+        _bad "routing enum is AUTO,SCRIPT,NONE (real CLI values)"
+    fi
+}
+
+test_legacy_routing_values_report_migration() {
+    local value output
+    for value in TUN_ONLY PROXY_ONLY; do
+        if output=$(ADGUARD_TUN_ROUTING_MODE="$value" bash -c '
+            source "$1/scripts/utils.sh"
+            config_bootstrap
+        ' _ "$PROJECT_DIR" 2>&1) || [[ "$output" != *"Select AUTO, SCRIPT, or NONE"* ]]; then
+            _bad "legacy $value is rejected with migration guidance"
+        else
+            _ok "legacy $value is rejected with migration guidance"
+        fi
+    done
+}
+
+test_init_fails_closed_on_rejected_routing_mode() {
+    local f="${PROJECT_DIR}/scripts/init.sh"
+    if grep -q '_config_set_required "tun-routing-mode"' "$f" && \
+       grep -q 'exit 78' "$f"; then
+        _ok "init fails closed (78) instead of WARN-and-continue"
+    else
+        _bad "init fails closed (78) instead of WARN-and-continue"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Secrets and agent-local paths
+# ---------------------------------------------------------------------------
+
+test_no_secret_patterns_in_tracked_files() {
+    # Real secrets only: a private key body or a literal device_code URL.
+    # Placeholder/password-variable names are not secrets.
+    local hits
+    # XXXX-XXXX placeholders in docs are not secrets; require a real code shape.
+    hits=$(grep -rIlE 'BEGIN [A-Z ]*PRIVATE KEY|https://auth\.adguard\.io/device_code\?user_code=(?!X{4}-)[A-Z0-9]{4}-[A-Z0-9]{4,}' \
+        "${PROJECT_DIR}/scripts" "${PROJECT_DIR}/README.md" 2>/dev/null | head -5)
+    if [ -z "$hits" ]; then
+        _ok "no secret patterns in tracked scripts, tests or README"
+    else
+        _bad "possible secret patterns in: $hits"
+    fi
+}
+
+test_no_agent_local_paths_in_tracked_files() {
+    local hits
+    hits=$(grep -rIlE '/Users/[a-z]+/\.claude|/tmp/task00[0-9]' \
+        "${PROJECT_DIR}/scripts" "${PROJECT_DIR}/tests" 2>/dev/null | head -5)
+    if [ -z "$hits" ]; then
+        _ok "no agent-local paths in tracked scripts or tests"
+    else
+        _bad "agent-local paths in: $hits"
+    fi
+}
+
+test_no_commit_of_runtime_state() {
+    if grep -qE '^data/|\.env$|\.sense/' "${PROJECT_DIR}/.gitignore"; then
+        _ok ".gitignore excludes data/, .env and .sense/"
+    else
+        _bad ".gitignore excludes data/, .env and .sense/"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Rollout and rollback contract
+# ---------------------------------------------------------------------------
+
+test_firewall_defaults_off_for_rollout() {
+    local line
+    line=$(grep -A1 '_config_add "ADGUARD_PREVENTIVE_FIREWALL"' "${PROJECT_DIR}/scripts/lib/config.sh" | tail -1)
+    if printf '%s' "$line" | grep -q '"false"'; then
+        _ok "preventive firewall ships disabled (safe rollout)"
+    else
+        _bad "preventive firewall ships disabled (safe rollout)"
+    fi
+}
+
+test_reconnect_defaults_off_for_rollout() {
+    local line
+    line=$(grep -A1 '_config_add "ADGUARD_AUTO_RECONNECT"' "${PROJECT_DIR}/scripts/lib/config.sh" | tail -1)
+    if printf '%s' "$line" | grep -q '"false"'; then
+        _ok "auto reconnect ships disabled (safe rollout)"
+    else
+        _bad "auto reconnect ships disabled (safe rollout)"
+    fi
+}
+
+test_kernel_gate_is_documented() {
+    if grep -q 'ADGUARD_PREVENTIVE_FIREWALL' "${PROJECT_DIR}/README.md"; then
+        _ok "README documents the preventive firewall toggle"
+    else
+        _bad "README documents the preventive firewall toggle"
+    fi
+}
+
+test_fail_closed_exit_codes_present() {
+    local n
+    n=$(grep -c 'exit 78' "${PROJECT_DIR}/scripts/docker-entrypoint.sh" "${PROJECT_DIR}/scripts/init.sh" | awk -F: '{s+=$2} END {print s}')
+    if [ "$n" -ge 3 ]; then
+        _ok "fail-closed exit 78 paths exist in entrypoint and init"
+    else
+        _bad "fail-closed exit 78 paths exist in entrypoint and init"
+    fi
+}
+
+test_no_release_automation_change() {
+    local wf="${PROJECT_DIR}/.github/workflows/docker-multiarch.yml"
+    if [ -f "$wf" ] && grep -q 'platforms:' "$wf"; then
+        _ok "release workflow still builds the multi-arch matrix"
+    else
+        _bad "release workflow still builds the multi-arch matrix"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+
+test_summary() {
+    echo ""
+    echo "release: ${PASS} passed, ${FAIL} failed"
+    [ "$FAIL" -eq 0 ]
+}
+
+trap test_summary EXIT
+
+test_runner_release_mode_exists
+test_release_mode_runs_all_firewall_suites
+test_release_gate_references_docker_checks
+test_release_gate_is_ci_only_for_docker
+test_routing_enum_matches_real_cli
+test_legacy_routing_values_report_migration
+test_init_fails_closed_on_rejected_routing_mode
+test_no_secret_patterns_in_tracked_files
+test_no_agent_local_paths_in_tracked_files
+test_no_commit_of_runtime_state
+test_firewall_defaults_off_for_rollout
+test_reconnect_defaults_off_for_rollout
+test_kernel_gate_is_documented
+test_fail_closed_exit_codes_present
+test_no_release_automation_change

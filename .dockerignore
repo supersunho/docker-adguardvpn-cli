@@ -24,3 +24,8 @@ tests/
 *.swp
 *.swo
 *~
+
+# Local script artifacts
+**/__pycache__/
+**/*.pyc
+**/*.bak

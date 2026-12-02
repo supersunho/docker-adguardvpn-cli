@@ -35,6 +35,7 @@ _cleanup_and_exit() {
         wait "${SUPERVISE_PID}" 2>/dev/null || true
     fi
 
+    fw_runtime_shutdown || log ERROR "Firewall shutdown could not confirm quarantine"
     exit "$exit_code"
 }
 
@@ -76,9 +77,13 @@ supervise_vpn() {
     done
 
     while true; do
+        fw_runtime_check_integrity || return 1
         if ! check_adguard_vpn_status; then
-            log ERROR "VPN status check failed — supervisor exiting"
-            return 1
+            if ! rc_reconnect_should_retry connect ||
+                ! rc_reconnect_run "$ADGUARD_CONNECTION_TYPE" "$ADGUARD_CONNECTION_LOCATION"; then
+                log ERROR "VPN status check failed — supervisor exiting"
+                return 1
+            fi
         fi
         sleep 60 &
         wait "$!"
@@ -206,6 +211,15 @@ fi
 LOG_FILE="${DATA_DIR}/app.log"
 
 # =============================================================================
+# Both modes start in quarantine before baseline detection or OAuth.
+if fw_mode_enabled; then
+    if ! fw_runtime_dns_upstreams || ! fw_runtime_bootstrap; then
+        log_force ERROR "Preventive firewall bootstrap failed"
+        exit 78
+    fi
+fi
+
+# =============================================================================
 # Pre-VPN IP detection (for kill switch)
 # =============================================================================
 
@@ -254,6 +268,11 @@ if [ "$INIT_EXIT_CODE" -ne 0 ]; then
 fi
 
 log INFO "VPN connected successfully"
+
+if fw_mode_enabled && ! fw_runtime_after_reconnect "$ADGUARD_CONNECTION_TYPE"; then
+    log_force ERROR "Preventive firewall could not activate the connected mode"
+    exit 78
+fi
 
 # =============================================================================
 # Log File Setup

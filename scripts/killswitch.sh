@@ -91,10 +91,25 @@ while true; do
     TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
     UPTIME=$(( $(date +%s) - SCRIPT_START ))
 
+    fw_runtime_check_integrity || ks_terminate "Firewall integrity failure"
+
     # 1. Check VPN service
+    #
+    # A transient service loss may be recovered by a bounded reconnect when
+    # ADGUARD_AUTO_RECONNECT=true.  Leak and integrity failures are never
+    # retried: they fall through to the checks below and terminate.
     if ! ks_is_vpn_connected; then
         ks_log_vpn_failure
-        ks_terminate "VPN service disconnected"
+        if rc_reconnect_should_retry connect; then
+            if ! rc_reconnect_run "${ADGUARD_CONNECTION_TYPE:-TUN}" \
+                    "${ADGUARD_CONNECTION_LOCATION:-JP}"; then
+                ks_terminate "VPN service disconnected and reconnect budget exhausted"
+            fi
+            # Reconnect restored the session: re-read the tunnel identity.
+            ks_detect_current_ip || ks_terminate "IP detection failed after reconnect"
+        else
+            ks_terminate "VPN service disconnected"
+        fi
     fi
 
     # 2. Detect current IP

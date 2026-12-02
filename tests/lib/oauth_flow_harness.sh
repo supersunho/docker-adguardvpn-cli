@@ -19,8 +19,8 @@ source "${PROJECT_DIR}/scripts/lib/logging.sh"
 # _oauth_login  (mirrors the logic in scripts/init.sh)
 # ---------------------------------------------------------------------------
 
-_oauth_login() {
-    local timeout="${MOCK_TIMEOUT:-1800}"
+_oauth_login_once() {
+    local timeout="${1:-${MOCK_TIMEOUT:-1800}}"
     local temp_file
     temp_file="$(mktemp /tmp/oauth-harness-XXXXXX 2>/dev/null)" || temp_file="/tmp/oauth-harness-$$"
 
@@ -110,5 +110,33 @@ _oauth_login() {
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+
+# Retry expired approval windows with a fresh device code, bounded by the
+# overall MOCK_TIMEOUT budget and MOCK_MAX_ATTEMPTS.
+_oauth_login() {
+    local total="${MOCK_TIMEOUT:-1800}"
+    local window="${MOCK_ATTEMPT_WINDOW:-180}"
+    local max_attempts="${MOCK_MAX_ATTEMPTS:-$((total / window + 1))}"
+    local deadline=$((SECONDS + total)) attempt=0 remaining budget rc=0
+    while :; do
+        remaining=$((deadline - SECONDS))
+        if [ "$remaining" -le 0 ]; then
+            log ERROR "Authentication timed out after ${total}s"
+            return 1
+        fi
+        attempt=$((attempt + 1))
+        budget=$((remaining < window ? remaining : window))
+        rc=0
+        _oauth_login_once "$budget" || rc=$?
+        [ "$rc" -eq 0 ] && return 0
+        if [ "$attempt" -ge "$max_attempts" ]; then
+            log ERROR "Authentication failed after ${attempt} attempts"
+            return 1
+        fi
+        log WARN "Login attempt ${attempt}/${max_attempts} ended; retrying with a new link"
+        sleep 1 &
+        wait $! 2>/dev/null || true
+    done
+}
 
 _oauth_login

@@ -1,3 +1,24 @@
+FROM ubuntu:24.04 AS nftables-armv7
+ARG TARGETPLATFORM
+COPY packaging/nftables-armv7-cgroup-id.patch.in /tmp/nftables-cgroup-id.patch
+RUN set -eu; \
+    mkdir -p /out; \
+    if [ "$TARGETPLATFORM" = linux/arm/v7 ]; then \
+        apt-get update -qq; \
+        apt-get install -y --no-install-recommends \
+            ca-certificates curl gcc make libc6-dev pkg-config patch xz-utils \
+            libgmp-dev libjansson-dev libmnl-dev libnftnl-dev; \
+        cd /tmp; \
+        curl -fsSLO https://www.netfilter.org/projects/nftables/files/nftables-1.0.9.tar.xz; \
+        echo 'a3c304cd9ba061239ee0474f9afb938a9bb99d89b960246f66f0c3a0a85e14cd  nftables-1.0.9.tar.xz' | sha256sum -c -; \
+        tar -xf nftables-1.0.9.tar.xz; \
+        cd nftables-1.0.9; \
+        patch -p1 < /tmp/nftables-cgroup-id.patch; \
+        ./configure --disable-shared --disable-man-doc --without-cli --with-json; \
+        make -j2; \
+        install -Dm755 src/nft /out/usr/sbin/nft; \
+    fi
+
 FROM ubuntu:24.04 AS base
 
 ARG PUID=1001
@@ -24,12 +45,16 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     echo "📦 Installing development packages..." && \
     apt-get install -qq -y --no-install-recommends  \
         curl gpg iproute2 sudo tzdata jq iputils-ping dnsutils \
+        nftables socat \
         >/dev/null 2>&1 && \
     echo "✅ Base packages installed successfully" && \
     echo "🔒 Updating CA certificates for maximum compatibility..." && \
     apt-get install -qq -y apt-utils ca-certificates && \
     update-ca-certificates && \
     echo "✅ CA certificates updated"
+
+# On ARMv7 the distribution nft truncates cgroup socket IDs to inode width.
+COPY --from=nftables-armv7 /out/ /
 
 # Download and install AdGuard VPN CLI.
 # When AGCLI_VERSION is "latest", fetch the latest release tag from GitHub.
