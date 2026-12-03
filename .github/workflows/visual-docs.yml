@@ -1,0 +1,27 @@
+name: Visual documentation
+
+on:
+    push:
+        paths:
+            - README.md
+            - docs/diagrams/**
+            - docs/images/**
+            - .github/workflows/visual-docs.yml
+    pull_request:
+        paths:
+            - README.md
+            - docs/diagrams/**
+            - docs/images/**
+            - .github/workflows/visual-docs.yml
+
+permissions:
+    contents: read
+
+jobs:
+    validate:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+            - run: python3 docs/diagrams/validate.py
