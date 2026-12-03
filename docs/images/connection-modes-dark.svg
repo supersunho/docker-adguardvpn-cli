@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="458" viewBox="0 0 760 458" role="img" aria-labelledby="title desc"><title id="title">TUN versus SOCKS5</title><desc id="desc">TUN AUTO routes applications transparently. SOCKS requires an explicit proxy in the shared namespace.</desc><g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+<rect x="12" y="12" width="358" height="432" rx="15" fill="#161b22" stroke="#30363d" stroke-width="1.4"/>
+<text x="30" y="38" font-size="15" font-weight="600" text-anchor="start" fill="#a4afbd">CONNECTION MODE</text>
+<text x="30" y="67" font-size="28" font-weight="650" text-anchor="start" fill="#e6edf3">TUN</text>
+<text x="30" y="89" font-size="17" font-weight="400" text-anchor="start" fill="#a4afbd">Transparent routing</text>
+<rect x="28" y="107" width="326" height="58" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(44 123.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></g>
+<text x="82" y="133.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">Application</text>
+<text x="82" y="155.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">No proxy settings</text>
+<path d="M191 165 L191 181" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M195.50 173.00 L191 181 L186.50 173.00" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="28" y="181" width="326" height="58" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(44 197.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v7M5 14v-4h14v4M9 3h6v6H9zM2 14h6v6H2zM16 14h6v6h-6z"/></g>
+<text x="82" y="207.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">Shared namespace</text>
+<text x="82" y="229.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">AUTO routing</text>
+<path d="M191 239 L191 255" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M195.50 247.00 L191 255 L186.50 247.00" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="28" y="255" width="326" height="58" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(44 271.0) scale(1.0833333333333333)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 21 7v5c0 5-4 8-9 10-5-2-9-5-9-10V7l9-4ZM8 12l3 3 5-6"/></g>
+<text x="82" y="281.0" font-size="19" font-weight="600" text-anchor="start" fill="#6bda91">tun0</text>
+<text x="82" y="303.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">VPN tunnel interface</text>
+<path d="M191 313 L191 329" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M195.50 321.00 L191 329 L186.50 321.00" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="28" y="329" width="326" height="58" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(44 345.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c-6 6-6 14 0 20M12 2c6 6 6 14 0 20"/></g>
+<text x="82" y="355.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">VPN egress</text>
+<text x="82" y="377.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Through AdGuard VPN</text>
+<g transform="translate(32 414) scale(0.8333333333333334)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></g>
+<text x="60" y="430" font-size="16" font-weight="600" text-anchor="start" fill="#e6edf3">No application proxy setup</text>
+<rect x="390" y="12" width="358" height="432" rx="15" fill="#161b22" stroke="#30363d" stroke-width="1.4"/>
+<text x="408" y="38" font-size="15" font-weight="600" text-anchor="start" fill="#a4afbd">CONNECTION MODE</text>
+<text x="408" y="67" font-size="28" font-weight="650" text-anchor="start" fill="#e6edf3">SOCKS5</text>
+<text x="408" y="89" font-size="17" font-weight="400" text-anchor="start" fill="#a4afbd">Application-level proxy</text>
+<rect x="406" y="107" width="326" height="58" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(422 123.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></g>
+<text x="460" y="133.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">Application</text>
+<text x="460" y="155.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Proxy-aware client</text>
+<path d="M569 165 L569 181" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M573.50 173.00 L569 181 L564.50 173.00" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="406" y="181" width="326" height="58" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(422 197.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/></g>
+<text x="460" y="207.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">Proxy settings</text>
+<text x="460" y="229.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">socks5h://127.0.0.1:1080</text>
+<path d="M569 239 L569 255" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M573.50 247.00 L569 255 L564.50 247.00" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="406" y="255" width="326" height="58" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(422 271.0) scale(1.0833333333333333)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 21 7v5c0 5-4 8-9 10-5-2-9-5-9-10V7l9-4ZM8 12l3 3 5-6"/></g>
+<text x="460" y="281.0" font-size="19" font-weight="600" text-anchor="start" fill="#6bda91">SOCKS5 listener</text>
+<text x="460" y="303.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Inside shared namespace</text>
+<path d="M569 313 L569 329" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M573.50 321.00 L569 329 L564.50 321.00" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="406" y="329" width="326" height="58" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(422 345.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c-6 6-6 14 0 20M12 2c6 6 6 14 0 20"/></g>
+<text x="460" y="355.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">VPN egress</text>
+<text x="460" y="377.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Through AdGuard VPN</text>
+<g transform="translate(410 414) scale(0.8333333333333334)" fill="none" stroke="#a4afbd" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/></g>
+<text x="438" y="430" font-size="16" font-weight="600" text-anchor="start" fill="#e6edf3">Explicit proxy setup required</text>
+</g></svg>

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="484" viewBox="0 0 760 484" role="img" aria-labelledby="title desc"><title id="title">Smart Reconnect and Failover</title><desc id="desc">On transient service disconnect, exit if disabled; otherwise quarantine if firewall enabled, retry configured location, optionally fastest fallback, and restore readiness if successful. Budget exhaustion or recovery failure exits.</desc><g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+<rect x="20" y="12" width="720" height="60" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(36 29.0) scale(1.0833333333333333)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 21 7v5c0 5-4 8-9 10-5-2-9-5-9-10V7l9-4ZM8 12l3 3 5-6"/></g>
+<text x="74" y="39.0" font-size="19" font-weight="600" text-anchor="start" fill="#6bda91">VPN connected</text>
+<text x="74" y="61.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Runtime monitoring</text>
+<path d="M380 72 L380 92" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M384.50 84.00 L380 92 L375.50 84.00" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20" y="92" width="720" height="60" rx="11" fill="#30291b" stroke="#725b2f" stroke-width="1.4"/>
+<g transform="translate(36 109.0) scale(1.0833333333333333)" fill="none" stroke="#efc66f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3ZM12 9v5M12 17v1"/></g>
+<text x="74" y="119.0" font-size="19" font-weight="600" text-anchor="start" fill="#efc66f">Transient service disconnect</text>
+<text x="74" y="141.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Not a leak or integrity failure</text>
+<path d="M380 152 L380 168 L172 168 L172 191" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M176.50 183.00 L172 191 L167.50 183.00" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M380 168 L555 168 L555 191" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M559.50 183.00 L555 191 L550.50 183.00" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="12" y="191" width="320" height="244" rx="15" fill="#161b22" stroke="#30363d" stroke-width="1.4"/>
+<text x="30" y="217" font-size="15" font-weight="600" text-anchor="start" fill="#a4afbd">AUTO RECONNECT OFF</text>
+<rect x="30" y="235" width="284" height="64" rx="11" fill="#321e25" stroke="#79414c" stroke-width="1.4"/>
+<g transform="translate(46 254.0) scale(1.0833333333333333)" fill="none" stroke="#ff939f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></g>
+<text x="84" y="264.0" font-size="19" font-weight="600" text-anchor="start" fill="#ff939f">Exit gateway</text>
+<text x="84" y="286.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Docker restart policy</text>
+<text x="30" y="326" font-size="16" font-weight="600" text-anchor="start" fill="#e6edf3">Default behavior</text>
+<text x="30" y="350" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">No in-container recovery.</text>
+<rect x="350" y="191" width="398" height="244" rx="15" fill="#161b22" stroke="#30363d" stroke-width="1.4"/>
+<text x="368" y="217" font-size="15" font-weight="600" text-anchor="start" fill="#a4afbd">AUTO RECONNECT ON</text>
+<text x="366" y="242" font-size="15" font-weight="500" text-anchor="start" fill="#a4afbd">Quarantine if firewall is enabled</text>
+<rect x="366" y="255" width="366" height="67" rx="11" fill="#30291b" stroke="#725b2f" stroke-width="1.4"/>
+<g transform="translate(382 275.5) scale(1.0833333333333333)" fill="none" stroke="#efc66f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 9a8 8 0 0 0-14-3L3 9m0-6v6h6M4 15a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></g>
+<text x="420" y="285.5" font-size="19" font-weight="600" text-anchor="start" fill="#efc66f">Retry connection</text>
+<text x="420" y="307.5" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Configured location; fastest if needed</text>
+<path d="M549 322 L549 352" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M553.50 344.00 L549 352 L544.50 344.00" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="560" y="342" font-size="14" font-weight="500" text-anchor="start" fill="#6bda91">On success</text>
+<rect x="366" y="352" width="366" height="67" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(382 372.5) scale(1.0833333333333333)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></g>
+<text x="420" y="382.5" font-size="19" font-weight="600" text-anchor="start" fill="#6bda91">VPN restored</text>
+<text x="420" y="404.5" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Restore policy + DNS if enabled</text>
+<text x="380" y="463" font-size="15" font-weight="400" text-anchor="middle" fill="#ff939f">Retry budget exhausted or recovery fails → exit gateway.</text>
+</g></svg>

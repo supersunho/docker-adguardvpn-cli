@@ -1,169 +1,36 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-
-
-
-<svg width="555pt" height="790pt"
- viewBox="0.00 0.00 554.56 789.56" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(17.28 772.28)">
-<title>G</title>
-<polygon fill="#f8fafc" stroke="transparent" points="-17.28,17.28 -17.28,-772.28 537.28,-772.28 537.28,17.28 -17.28,17.28"/>
-<text text-anchor="middle" x="260" y="-735" font-family="DejaVu Sans" font-size="20.00" fill="#243247">DNS protection</text>
-
-<g id="node1" class="node">
-<title>A</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M378.5,-725C378.5,-725 169.5,-725 169.5,-725 163.5,-725 157.5,-719 157.5,-713 157.5,-713 157.5,-691 157.5,-691 157.5,-685 163.5,-679 169.5,-679 169.5,-679 378.5,-679 378.5,-679 384.5,-679 390.5,-685 390.5,-691 390.5,-691 390.5,-713 390.5,-713 390.5,-719 384.5,-725 378.5,-725"/>
-<text text-anchor="middle" x="274" y="-705.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Workload DNS request / TCP or</text>
-<text text-anchor="middle" x="274" y="-691.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">UDP 53</text>
-</g>
-
-<g id="node2" class="node">
-<title>B</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M347,-644C347,-644 201,-644 201,-644 195,-644 189,-638 189,-632 189,-632 189,-620 189,-620 189,-614 195,-608 201,-608 201,-608 347,-608 347,-608 353,-608 359,-614 359,-620 359,-620 359,-632 359,-632 359,-638 353,-644 347,-644"/>
-<text text-anchor="middle" x="274" y="-622.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">nftables DNS redirect</text>
-</g>
-
-<g id="edge1" class="edge">
-<title>A&#45;&gt;B</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M274,-678.8C274,-670.24 274,-660.41 274,-651.63"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="276.52,-651.45 274,-644.25 271.48,-651.45 276.52,-651.45"/>
-</g>
-
-<g id="node3" class="node">
-<title>C</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M335.5,-573C335.5,-573 212.5,-573 212.5,-573 206.5,-573 200.5,-567 200.5,-561 200.5,-561 200.5,-549 200.5,-549 200.5,-543 206.5,-537 212.5,-537 212.5,-537 335.5,-537 335.5,-537 341.5,-537 347.5,-543 347.5,-549 347.5,-549 347.5,-561 347.5,-561 347.5,-567 341.5,-573 335.5,-573"/>
-<text text-anchor="middle" x="274" y="-551.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">Local DNS service</text>
-</g>
-
-<g id="edge2" class="edge">
-<title>B&#45;&gt;C</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M274,-607.94C274,-599.71 274,-589.68 274,-580.64"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="276.52,-580.54 274,-573.34 271.48,-580.54 276.52,-580.54"/>
-</g>
-
-<g id="node4" class="node">
-<title>D</title>
-<polygon fill="#fef3c7" stroke="#b45309" stroke-width="1.3" points="274,-502 136,-470 274,-438 412,-470 274,-502"/>
-<text text-anchor="middle" x="274" y="-466.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">DoH configured?</text>
-</g>
-
-<g id="edge3" class="edge">
-<title>C&#45;&gt;D</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M274,-536.8C274,-528.86 274,-519.08 274,-509.51"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="276.52,-509.47 274,-502.27 271.48,-509.47 276.52,-509.47"/>
-</g>
-
-<g id="node5" class="node">
-<title>E</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M249,-393C249,-393 45,-393 45,-393 39,-393 33,-387 33,-381 33,-381 33,-359 33,-359 33,-353 39,-347 45,-347 45,-347 249,-347 249,-347 255,-347 261,-353 261,-359 261,-359 261,-381 261,-381 261,-387 255,-393 249,-393"/>
-<text text-anchor="middle" x="147" y="-373.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">HTTPS resolver with bootstrap</text>
-<text text-anchor="middle" x="147" y="-359.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">IP</text>
-</g>
-
-<g id="edge4" class="edge">
-<title>D&#45;&gt;E</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M242.93,-445.03C224.3,-430.65 200.57,-412.34 181.38,-397.53"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="182.82,-395.45 175.58,-393.05 179.74,-399.44 182.82,-395.45"/>
-<text text-anchor="middle" x="218" y="-413" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Yes</text>
-</g>
-
-<g id="node6" class="node">
-<title>F</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M508,-393C508,-393 296,-393 296,-393 290,-393 284,-387 284,-381 284,-381 284,-359 284,-359 284,-353 290,-347 296,-347 296,-347 508,-347 508,-347 514,-347 520,-353 520,-359 520,-359 520,-381 520,-381 520,-387 514,-393 508,-393"/>
-<text text-anchor="middle" x="402" y="-373.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Configured TCP or UDP resolver</text>
-<text text-anchor="middle" x="402" y="-359.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">path</text>
-</g>
-
-<g id="edge5" class="edge">
-<title>D&#45;&gt;F</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M305.31,-445.03C324.09,-430.65 348.01,-412.34 367.35,-397.53"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="369.01,-399.43 373.2,-393.05 365.95,-395.43 369.01,-399.43"/>
-<text text-anchor="middle" x="356" y="-413" font-family="DejaVu Sans" font-size="10.00" fill="#334155">No</text>
-</g>
-
-<g id="node7" class="node">
-<title>G</title>
-<polygon fill="#fef3c7" stroke="#b45309" stroke-width="1.3" points="147,-312 50,-280 147,-248 244,-280 147,-312"/>
-<text text-anchor="middle" x="147" y="-276.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">VPN mode</text>
-</g>
-
-<g id="edge6" class="edge">
-<title>E&#45;&gt;G</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M147,-346.79C147,-338.52 147,-328.86 147,-319.54"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="149.52,-319.37 147,-312.17 144.48,-319.37 149.52,-319.37"/>
-</g>
-
-<g id="node11" class="node">
-<title>K</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M502.5,-231C502.5,-231 301.5,-231 301.5,-231 295.5,-231 289.5,-225 289.5,-219 289.5,-219 289.5,-207 289.5,-207 289.5,-201 295.5,-195 301.5,-195 301.5,-195 502.5,-195 502.5,-195 508.5,-195 514.5,-201 514.5,-207 514.5,-207 514.5,-219 514.5,-219 514.5,-225 508.5,-231 502.5,-231"/>
-<text text-anchor="middle" x="402" y="-209.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">VPN&#45;reachable DNS upstream</text>
-</g>
-
-<g id="edge11" class="edge">
-<title>F&#45;&gt;K</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M402,-346.79C402,-318.21 402,-268.68 402,-238.86"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="404.52,-238.57 402,-231.37 399.48,-238.57 404.52,-238.57"/>
-</g>
-
-<g id="node8" class="node">
-<title>H</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M116,-178C116,-178 12,-178 12,-178 6,-178 0,-172 0,-166 0,-166 0,-154 0,-154 0,-148 6,-142 12,-142 12,-142 116,-142 116,-142 122,-142 128,-148 128,-154 128,-154 128,-166 128,-166 128,-172 122,-178 116,-178"/>
-<text text-anchor="middle" x="64" y="-156.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">HTTPS via tun0</text>
-</g>
-
-<g id="edge7" class="edge">
-<title>G&#45;&gt;H</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M129.19,-253.69C114.69,-233.07 94.38,-204.19 80.3,-184.17"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="82.34,-182.7 76.14,-178.26 78.22,-185.6 82.34,-182.7"/>
-<text text-anchor="middle" x="124" y="-210.5" font-family="DejaVu Sans" font-size="10.00" fill="#334155">TUN</text>
-</g>
-
-<g id="node9" class="node">
-<title>I</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M354.5,-178C354.5,-178 163.5,-178 163.5,-178 157.5,-178 151.5,-172 151.5,-166 151.5,-166 151.5,-154 151.5,-154 151.5,-148 157.5,-142 163.5,-142 163.5,-142 354.5,-142 354.5,-142 360.5,-142 366.5,-148 366.5,-154 366.5,-154 366.5,-166 366.5,-166 366.5,-172 360.5,-178 354.5,-178"/>
-<text text-anchor="middle" x="259" y="-156.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">HTTPS via loopback SOCKS5</text>
-</g>
-
-<g id="edge8" class="edge">
-<title>G&#45;&gt;I</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M169.66,-255.12C189.5,-234.23 218.1,-204.09 237.56,-183.59"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="239.42,-185.29 242.55,-178.34 235.76,-181.82 239.42,-185.29"/>
-<text text-anchor="middle" x="242" y="-210.5" font-family="DejaVu Sans" font-size="10.00" fill="#334155">SOCKS</text>
-</g>
-
-<g id="node10" class="node">
-<title>J</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M309,-107C309,-107 209,-107 209,-107 203,-107 197,-101 197,-95 197,-95 197,-83 197,-83 197,-77 203,-71 209,-71 209,-71 309,-71 309,-71 315,-71 321,-77 321,-83 321,-83 321,-95 321,-95 321,-101 315,-107 309,-107"/>
-<text text-anchor="middle" x="259" y="-85.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">DoH upstream</text>
-</g>
-
-<g id="edge9" class="edge">
-<title>H&#45;&gt;J</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M112.2,-141.94C139.98,-132.12 174.99,-119.73 203.86,-109.51"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="204.73,-111.88 210.68,-107.1 203.05,-107.13 204.73,-111.88"/>
-</g>
-
-<g id="edge10" class="edge">
-<title>I&#45;&gt;J</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M259,-141.94C259,-133.71 259,-123.68 259,-114.64"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="261.52,-114.54 259,-107.34 256.48,-114.54 261.52,-114.54"/>
-</g>
-
-<g id="node12" class="node">
-<title>L</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M378.5,-36C378.5,-36 281.5,-36 281.5,-36 275.5,-36 269.5,-30 269.5,-24 269.5,-24 269.5,-12 269.5,-12 269.5,-6 275.5,0 281.5,0 281.5,0 378.5,0 378.5,0 384.5,0 390.5,-6 390.5,-12 390.5,-12 390.5,-24 390.5,-24 390.5,-30 384.5,-36 378.5,-36"/>
-<text text-anchor="middle" x="330" y="-14.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">DNS response</text>
-</g>
-
-<g id="edge12" class="edge">
-<title>J&#45;&gt;L</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M276.55,-70.94C285.7,-62.05 297,-51.07 306.86,-41.49"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="308.75,-43.16 312.16,-36.34 305.24,-39.55 308.75,-43.16"/>
-</g>
-
-<g id="edge13" class="edge">
-<title>K&#45;&gt;L</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M396.38,-194.96C391.64,-180.74 384.59,-159.97 378,-142 365.3,-107.33 349.57,-67.58 339.66,-42.88"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="341.93,-41.77 336.9,-36.03 337.25,-43.65 341.93,-41.77"/>
-</g>
-</g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="396" viewBox="0 0 760 396" role="img" aria-labelledby="title desc"><title id="title">DNS protection</title><desc id="desc">With preventive firewall, workload TCP and UDP port 53 is redirected to local DNS service. DNS upstream uses selected VPN path and optional DoH.</desc><g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+<rect x="20" y="14" width="720" height="60" rx="11" fill="#ffffff" stroke="#d0d7de" stroke-width="1.4"/>
+<g transform="translate(36 31.0) scale(1.0833333333333333)" fill="none" stroke="#1f2328" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></g>
+<text x="74" y="41.0" font-size="19" font-weight="600" text-anchor="start" fill="#1f2328">Workload DNS query</text>
+<text x="74" y="63.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">TCP / UDP port 53</text>
+<path d="M380 74 L380 94" stroke="#768390" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M384.50 86.00 L380 94 L375.50 86.00" stroke="#768390" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20" y="94" width="720" height="60" rx="11" fill="#ffffff" stroke="#d0d7de" stroke-width="1.4"/>
+<g transform="translate(36 111.0) scale(1.0833333333333333)" fill="none" stroke="#1f2328" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h5v5H4zM15 15h5v5h-5zM9 6h6a4 4 0 0 1 0 8h-6a4 4 0 0 0 0 8h3"/></g>
+<text x="74" y="121.0" font-size="19" font-weight="600" text-anchor="start" fill="#1f2328">nftables redirect</text>
+<text x="74" y="143.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Local DNS listeners</text>
+<path d="M380 154 L380 174" stroke="#768390" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M384.50 166.00 L380 174 L375.50 166.00" stroke="#768390" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20" y="174" width="720" height="60" rx="11" fill="#ffffff" stroke="#d0d7de" stroke-width="1.4"/>
+<g transform="translate(36 191.0) scale(1.0833333333333333)" fill="none" stroke="#1f2328" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v6H4zM4 14h16v6H4zM7 7h1M7 17h1M11 7h5M11 17h5"/></g>
+<text x="74" y="201.0" font-size="19" font-weight="600" text-anchor="start" fill="#1f2328">Local DNS proxy</text>
+<text x="74" y="223.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Configured upstream path</text>
+<path d="M380 234 L380 250 L197 250 L197 266" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M201.50 258.00 L197 266 L192.50 258.00" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M380 250 L562 250 L562 266" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M566.50 258.00 L562 266 L557.50 258.00" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="30" y="266" width="335" height="60" rx="11" fill="#e9f6ee" stroke="#9bc9ab" stroke-width="1.4"/>
+<g transform="translate(46 283.0) scale(1.0833333333333333)" fill="none" stroke="#176f40" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v7M5 14v-4h14v4M9 3h6v6H9zM2 14h6v6H2zM16 14h6v6h-6z"/></g>
+<text x="84" y="293.0" font-size="19" font-weight="600" text-anchor="start" fill="#176f40">TUN path</text>
+<text x="84" y="315.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Bind to VPN tunnel</text>
+<rect x="395" y="266" width="335" height="60" rx="11" fill="#e9f6ee" stroke="#9bc9ab" stroke-width="1.4"/>
+<g transform="translate(411 283.0) scale(1.0833333333333333)" fill="none" stroke="#176f40" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/></g>
+<text x="449" y="293.0" font-size="19" font-weight="600" text-anchor="start" fill="#176f40">SOCKS path</text>
+<text x="449" y="315.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Via local proxy</text>
+<path d="M197 326 L197 340 L380 340" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M562 326 L562 340 L380 340" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M380 340 L380 351" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M384.50 343.00 L380 351 L375.50 343.00" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="128" y="351" width="504" height="36" rx="9" fill="#e9f6ee" stroke="#9bc9ab" stroke-width="1.4"/>
+<text x="380" y="375" font-size="17" font-weight="600" text-anchor="middle" fill="#176f40">VPN-reachable DNS upstream • optional DoH</text>
+</g></svg>

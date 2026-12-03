@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="470" viewBox="0 0 760 470" role="img" aria-labelledby="title desc"><title id="title">Docker VPN architecture</title><desc id="desc">Separate workloads share a network namespace with the trusted VPN gateway. The selected connection mode reaches the VPN server and internet. Optional protections and recovery are gateway features.</desc><g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+<rect x="12" y="12" width="736" height="335" rx="15" fill="#161b22" stroke="#30363d" stroke-width="1.4"/>
+<text x="30" y="38" font-size="15" font-weight="600" text-anchor="start" fill="#a4afbd">DOCKER  /  SHARED NETWORK NAMESPACE</text>
+<rect x="30" y="54" width="224" height="56" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(46 69.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></g>
+<text x="84" y="88.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">qBittorrent</text>
+<path d="M142 110 L142 124 L380 124" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="268" y="54" width="224" height="56" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(284 69.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></g>
+<text x="322" y="88.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">Application</text>
+<path d="M380 110 L380 124 L380 124" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="506" y="54" width="224" height="56" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(522 69.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></g>
+<text x="560" y="88.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">Service</text>
+<path d="M618 110 L618 124 L380 124" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M380 124 L380 142" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M384.50 134.00 L380 142 L375.50 134.00" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="30" y="142" width="700" height="190" rx="14" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(48 154) scale(1.1666666666666667)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 21 7v5c0 5-4 8-9 10-5-2-9-5-9-10V7l9-4ZM8 12l3 3 5-6"/></g>
+<text x="86" y="176" font-size="24" font-weight="650" text-anchor="start" fill="#e6edf3">AdGuard VPN Gateway</text>
+<text x="710" y="173" font-size="13" font-weight="600" text-anchor="end" fill="#6bda91">ONE MODE AT A TIME</text>
+<rect x="48" y="192" width="321" height="48" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(64 203.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v7M5 14v-4h14v4M9 3h6v6H9zM2 14h6v6H2zM16 14h6v6h-6z"/></g>
+<text x="102" y="222.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">TUN</text>
+<rect x="391" y="192" width="321" height="48" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(407 203.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/></g>
+<text x="445" y="222.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">SOCKS5</text>
+<g transform="translate(51 252) scale(0.8333333333333334)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></g>
+<text x="78" y="267" font-size="17" font-weight="600" text-anchor="start" fill="#e6edf3">Reactive kill switch</text>
+<text x="78" y="284" font-size="14" font-weight="400" text-anchor="start" fill="#a4afbd">Default on</text>
+<g transform="translate(394 252) scale(0.8333333333333334)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></g>
+<text x="421" y="267" font-size="17" font-weight="600" text-anchor="start" fill="#e6edf3">Preventive firewall</text>
+<text x="421" y="284" font-size="14" font-weight="400" text-anchor="start" fill="#a4afbd">Optional</text>
+<g transform="translate(51 292) scale(0.8333333333333334)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></g>
+<text x="78" y="307" font-size="17" font-weight="600" text-anchor="start" fill="#e6edf3">DNS protection</text>
+<text x="78" y="324" font-size="14" font-weight="400" text-anchor="start" fill="#a4afbd">With firewall</text>
+<g transform="translate(394 292) scale(0.8333333333333334)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></g>
+<text x="421" y="307" font-size="17" font-weight="600" text-anchor="start" fill="#e6edf3">Smart Reconnect</text>
+<text x="421" y="324" font-size="14" font-weight="400" text-anchor="start" fill="#a4afbd">Optional</text>
+<path d="M380 332 L380 363 L205 363 L205 380" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M209.50 372.00 L205 380 L200.50 372.00" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="396" y="363" font-size="15" font-weight="500" text-anchor="start" fill="#6bda91">Encrypted tunnel</text>
+<rect x="30" y="380" width="350" height="66" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(46 400.0) scale(1.0833333333333333)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10V7a6 6 0 0 1 12 0v3M4 10h16v11H4zM12 14v3"/></g>
+<text x="84" y="419.0" font-size="19" font-weight="600" text-anchor="start" fill="#6bda91">AdGuard VPN server</text>
+<path d="M380 413 L441 413" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M433.00 408.50 L441 413 L433.00 417.50" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="445" y="380" width="285" height="66" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(461 400.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c-6 6-6 14 0 20M12 2c6 6 6 14 0 20"/></g>
+<text x="499" y="419.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">Internet</text>
+</g></svg>

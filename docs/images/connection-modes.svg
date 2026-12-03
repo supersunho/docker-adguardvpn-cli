@@ -1,136 +1,58 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-
-
-
-<svg width="485pt" height="484pt"
- viewBox="0.00 0.00 484.56 483.56" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(17.28 466.28)">
-<title>G</title>
-<polygon fill="#f8fafc" stroke="transparent" points="-17.28,17.28 -17.28,-466.28 467.28,-466.28 467.28,17.28 -17.28,17.28"/>
-<text text-anchor="middle" x="225" y="-429" font-family="DejaVu Sans" font-size="20.00" fill="#243247">TUN and SOCKS5 connection modes</text>
-<g id="clust1" class="cluster">
-<title>cluster_T</title>
-<path fill="#f8fafc" stroke="#94a3b8" stroke-dasharray="5,2" d="M20,-130C20,-130 220,-130 220,-130 226,-130 232,-136 232,-142 232,-142 232,-399 232,-399 232,-405 226,-411 220,-411 220,-411 20,-411 20,-411 14,-411 8,-405 8,-399 8,-399 8,-142 8,-142 8,-136 14,-130 20,-130"/>
-<text text-anchor="middle" x="120" y="-396.6" font-family="DejaVu Sans" font-size="13.00" fill="#334155">TUN / AUTO</text>
-</g>
-<g id="clust2" class="cluster">
-<title>cluster_S</title>
-<path fill="#f8fafc" stroke="#94a3b8" stroke-dasharray="5,2" d="M252,-130C252,-130 430,-130 430,-130 436,-130 442,-136 442,-142 442,-142 442,-399 442,-399 442,-405 436,-411 430,-411 430,-411 252,-411 252,-411 246,-411 240,-405 240,-399 240,-399 240,-142 240,-142 240,-136 246,-130 252,-130"/>
-<text text-anchor="middle" x="341" y="-396.6" font-family="DejaVu Sans" font-size="13.00" fill="#334155">SOCKS5</text>
-</g>
-
-<g id="node1" class="node">
-<title>T1</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M159.5,-381C159.5,-381 80.5,-381 80.5,-381 74.5,-381 68.5,-375 68.5,-369 68.5,-369 68.5,-357 68.5,-357 68.5,-351 74.5,-345 80.5,-345 80.5,-345 159.5,-345 159.5,-345 165.5,-345 171.5,-351 171.5,-357 171.5,-357 171.5,-369 171.5,-369 171.5,-375 165.5,-381 159.5,-381"/>
-<text text-anchor="middle" x="120" y="-359.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Application</text>
-</g>
-
-<g id="node2" class="node">
-<title>T2</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M212,-312C212,-312 28,-312 28,-312 22,-312 16,-306 16,-300 16,-300 16,-288 16,-288 16,-282 22,-276 28,-276 28,-276 212,-276 212,-276 218,-276 224,-282 224,-288 224,-288 224,-300 224,-300 224,-306 218,-312 212,-312"/>
-<text text-anchor="middle" x="120" y="-290.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Shared namespace routing</text>
-</g>
-
-<g id="edge1" class="edge">
-<title>T1&#45;&gt;T2</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M120,-344.75C120,-337.15 120,-328.08 120,-319.77"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="122.52,-319.63 120,-312.43 117.48,-319.63 122.52,-319.63"/>
-</g>
-
-<g id="node3" class="node">
-<title>T3</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M143.5,-243C143.5,-243 108.5,-243 108.5,-243 102.5,-243 96.5,-237 96.5,-231 96.5,-231 96.5,-219 96.5,-219 96.5,-213 102.5,-207 108.5,-207 108.5,-207 143.5,-207 143.5,-207 149.5,-207 155.5,-213 155.5,-219 155.5,-219 155.5,-231 155.5,-231 155.5,-237 149.5,-243 143.5,-243"/>
-<text text-anchor="middle" x="126" y="-221.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">tun0</text>
-</g>
-
-<g id="edge2" class="edge">
-<title>T2&#45;&gt;T3</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M121.55,-275.75C122.23,-268.15 123.04,-259.08 123.78,-250.77"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="126.31,-250.82 124.44,-243.43 121.29,-250.38 126.31,-250.82"/>
-</g>
-
-<g id="node4" class="node">
-<title>T4</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M204.5,-174C204.5,-174 71.5,-174 71.5,-174 65.5,-174 59.5,-168 59.5,-162 59.5,-162 59.5,-150 59.5,-150 59.5,-144 65.5,-138 71.5,-138 71.5,-138 204.5,-138 204.5,-138 210.5,-138 216.5,-144 216.5,-150 216.5,-150 216.5,-162 216.5,-162 216.5,-168 210.5,-174 204.5,-174"/>
-<text text-anchor="middle" x="138" y="-152.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">AdGuard CLI tunnel</text>
-</g>
-
-<g id="edge3" class="edge">
-<title>T3&#45;&gt;T4</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M129.09,-206.75C130.47,-199.07 132.11,-189.89 133.61,-181.52"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="136.09,-181.96 134.88,-174.43 131.13,-181.07 136.09,-181.96"/>
-</g>
-
-<g id="node9" class="node">
-<title>V</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M275.5,-105C275.5,-105 198.5,-105 198.5,-105 192.5,-105 186.5,-99 186.5,-93 186.5,-93 186.5,-81 186.5,-81 186.5,-75 192.5,-69 198.5,-69 198.5,-69 275.5,-69 275.5,-69 281.5,-69 287.5,-75 287.5,-81 287.5,-81 287.5,-93 287.5,-93 287.5,-99 281.5,-105 275.5,-105"/>
-<text text-anchor="middle" x="237" y="-83.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">VPN server</text>
-</g>
-
-<g id="edge7" class="edge">
-<title>T4&#45;&gt;V</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M163.24,-137.92C176.15,-129.18 192,-118.46 205.69,-109.19"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="207.26,-111.17 211.81,-105.05 204.43,-107 207.26,-111.17"/>
-</g>
-
-<g id="node5" class="node">
-<title>S1</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M422.5,-381C422.5,-381 259.5,-381 259.5,-381 253.5,-381 247.5,-375 247.5,-369 247.5,-369 247.5,-357 247.5,-357 247.5,-351 253.5,-345 259.5,-345 259.5,-345 422.5,-345 422.5,-345 428.5,-345 434.5,-351 434.5,-357 434.5,-357 434.5,-369 434.5,-369 434.5,-375 428.5,-381 422.5,-381"/>
-<text text-anchor="middle" x="341" y="-359.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Proxy&#45;aware application</text>
-</g>
-
-<g id="node6" class="node">
-<title>S2</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M413.5,-312C413.5,-312 262.5,-312 262.5,-312 256.5,-312 250.5,-306 250.5,-300 250.5,-300 250.5,-288 250.5,-288 250.5,-282 256.5,-276 262.5,-276 262.5,-276 413.5,-276 413.5,-276 419.5,-276 425.5,-282 425.5,-288 425.5,-288 425.5,-300 425.5,-300 425.5,-306 419.5,-312 413.5,-312"/>
-<text text-anchor="middle" x="338" y="-290.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Explicit socks5h proxy</text>
-</g>
-
-<g id="edge4" class="edge">
-<title>S1&#45;&gt;S2</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M340.23,-344.75C339.89,-337.15 339.48,-328.08 339.11,-319.77"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="341.62,-319.51 338.78,-312.43 336.59,-319.73 341.62,-319.51"/>
-</g>
-
-<g id="node7" class="node">
-<title>S3</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M401.5,-243C401.5,-243 264.5,-243 264.5,-243 258.5,-243 252.5,-237 252.5,-231 252.5,-231 252.5,-219 252.5,-219 252.5,-213 258.5,-207 264.5,-207 264.5,-207 401.5,-207 401.5,-207 407.5,-207 413.5,-213 413.5,-219 413.5,-219 413.5,-231 413.5,-231 413.5,-237 407.5,-243 401.5,-243"/>
-<text text-anchor="middle" x="333" y="-221.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">Loopback port 1080</text>
-</g>
-
-<g id="edge5" class="edge">
-<title>S2&#45;&gt;S3</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M336.71,-275.75C336.15,-268.15 335.47,-259.08 334.85,-250.77"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="337.35,-250.42 334.3,-243.43 332.32,-250.8 337.35,-250.42"/>
-</g>
-
-<g id="node8" class="node">
-<title>S4</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M396.5,-174C396.5,-174 263.5,-174 263.5,-174 257.5,-174 251.5,-168 251.5,-162 251.5,-162 251.5,-150 251.5,-150 251.5,-144 257.5,-138 263.5,-138 263.5,-138 396.5,-138 396.5,-138 402.5,-138 408.5,-144 408.5,-150 408.5,-150 408.5,-162 408.5,-162 408.5,-168 402.5,-174 396.5,-174"/>
-<text text-anchor="middle" x="330" y="-152.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">AdGuard CLI tunnel</text>
-</g>
-
-<g id="edge6" class="edge">
-<title>S3&#45;&gt;S4</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M332.23,-206.75C331.89,-199.15 331.48,-190.08 331.11,-181.77"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="333.62,-181.51 330.78,-174.43 328.59,-181.73 333.62,-181.51"/>
-</g>
-
-<g id="edge8" class="edge">
-<title>S4&#45;&gt;V</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M306.05,-137.75C294.12,-129.15 279.57,-118.67 266.91,-109.55"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="268.18,-107.36 260.87,-105.2 265.24,-111.45 268.18,-107.36"/>
-</g>
-
-<g id="node10" class="node">
-<title>I</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M265.5,-36C265.5,-36 208.5,-36 208.5,-36 202.5,-36 196.5,-30 196.5,-24 196.5,-24 196.5,-12 196.5,-12 196.5,-6 202.5,0 208.5,0 208.5,0 265.5,0 265.5,0 271.5,0 277.5,-6 277.5,-12 277.5,-12 277.5,-24 277.5,-24 277.5,-30 271.5,-36 265.5,-36"/>
-<text text-anchor="middle" x="237" y="-14.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Internet</text>
-</g>
-
-<g id="edge9" class="edge">
-<title>V&#45;&gt;I</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M237,-68.75C237,-61.15 237,-52.08 237,-43.77"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="239.52,-43.63 237,-36.43 234.48,-43.63 239.52,-43.63"/>
-</g>
-</g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="458" viewBox="0 0 760 458" role="img" aria-labelledby="title desc"><title id="title">TUN versus SOCKS5</title><desc id="desc">TUN AUTO routes applications transparently. SOCKS requires an explicit proxy in the shared namespace.</desc><g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+<rect x="12" y="12" width="358" height="432" rx="15" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.4"/>
+<text x="30" y="38" font-size="15" font-weight="600" text-anchor="start" fill="#57606a">CONNECTION MODE</text>
+<text x="30" y="67" font-size="28" font-weight="650" text-anchor="start" fill="#1f2328">TUN</text>
+<text x="30" y="89" font-size="17" font-weight="400" text-anchor="start" fill="#57606a">Transparent routing</text>
+<rect x="28" y="107" width="326" height="58" rx="11" fill="#ffffff" stroke="#d0d7de" stroke-width="1.4"/>
+<g transform="translate(44 123.0) scale(1.0833333333333333)" fill="none" stroke="#1f2328" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></g>
+<text x="82" y="133.0" font-size="19" font-weight="600" text-anchor="start" fill="#1f2328">Application</text>
+<text x="82" y="155.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">No proxy settings</text>
+<path d="M191 165 L191 181" stroke="#768390" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M195.50 173.00 L191 181 L186.50 173.00" stroke="#768390" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="28" y="181" width="326" height="58" rx="11" fill="#ffffff" stroke="#d0d7de" stroke-width="1.4"/>
+<g transform="translate(44 197.0) scale(1.0833333333333333)" fill="none" stroke="#1f2328" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v7M5 14v-4h14v4M9 3h6v6H9zM2 14h6v6H2zM16 14h6v6h-6z"/></g>
+<text x="82" y="207.0" font-size="19" font-weight="600" text-anchor="start" fill="#1f2328">Shared namespace</text>
+<text x="82" y="229.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">AUTO routing</text>
+<path d="M191 239 L191 255" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M195.50 247.00 L191 255 L186.50 247.00" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="28" y="255" width="326" height="58" rx="11" fill="#e9f6ee" stroke="#9bc9ab" stroke-width="1.4"/>
+<g transform="translate(44 271.0) scale(1.0833333333333333)" fill="none" stroke="#176f40" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 21 7v5c0 5-4 8-9 10-5-2-9-5-9-10V7l9-4ZM8 12l3 3 5-6"/></g>
+<text x="82" y="281.0" font-size="19" font-weight="600" text-anchor="start" fill="#176f40">tun0</text>
+<text x="82" y="303.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">VPN tunnel interface</text>
+<path d="M191 313 L191 329" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M195.50 321.00 L191 329 L186.50 321.00" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="28" y="329" width="326" height="58" rx="11" fill="#ffffff" stroke="#d0d7de" stroke-width="1.4"/>
+<g transform="translate(44 345.0) scale(1.0833333333333333)" fill="none" stroke="#1f2328" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c-6 6-6 14 0 20M12 2c6 6 6 14 0 20"/></g>
+<text x="82" y="355.0" font-size="19" font-weight="600" text-anchor="start" fill="#1f2328">VPN egress</text>
+<text x="82" y="377.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Through AdGuard VPN</text>
+<g transform="translate(32 414) scale(0.8333333333333334)" fill="none" stroke="#176f40" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></g>
+<text x="60" y="430" font-size="16" font-weight="600" text-anchor="start" fill="#1f2328">No application proxy setup</text>
+<rect x="390" y="12" width="358" height="432" rx="15" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.4"/>
+<text x="408" y="38" font-size="15" font-weight="600" text-anchor="start" fill="#57606a">CONNECTION MODE</text>
+<text x="408" y="67" font-size="28" font-weight="650" text-anchor="start" fill="#1f2328">SOCKS5</text>
+<text x="408" y="89" font-size="17" font-weight="400" text-anchor="start" fill="#57606a">Application-level proxy</text>
+<rect x="406" y="107" width="326" height="58" rx="11" fill="#ffffff" stroke="#d0d7de" stroke-width="1.4"/>
+<g transform="translate(422 123.0) scale(1.0833333333333333)" fill="none" stroke="#1f2328" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></g>
+<text x="460" y="133.0" font-size="19" font-weight="600" text-anchor="start" fill="#1f2328">Application</text>
+<text x="460" y="155.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Proxy-aware client</text>
+<path d="M569 165 L569 181" stroke="#768390" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M573.50 173.00 L569 181 L564.50 173.00" stroke="#768390" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="406" y="181" width="326" height="58" rx="11" fill="#ffffff" stroke="#d0d7de" stroke-width="1.4"/>
+<g transform="translate(422 197.0) scale(1.0833333333333333)" fill="none" stroke="#1f2328" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/></g>
+<text x="460" y="207.0" font-size="19" font-weight="600" text-anchor="start" fill="#1f2328">Proxy settings</text>
+<text x="460" y="229.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">socks5h://127.0.0.1:1080</text>
+<path d="M569 239 L569 255" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M573.50 247.00 L569 255 L564.50 247.00" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="406" y="255" width="326" height="58" rx="11" fill="#e9f6ee" stroke="#9bc9ab" stroke-width="1.4"/>
+<g transform="translate(422 271.0) scale(1.0833333333333333)" fill="none" stroke="#176f40" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 21 7v5c0 5-4 8-9 10-5-2-9-5-9-10V7l9-4ZM8 12l3 3 5-6"/></g>
+<text x="460" y="281.0" font-size="19" font-weight="600" text-anchor="start" fill="#176f40">SOCKS5 listener</text>
+<text x="460" y="303.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Inside shared namespace</text>
+<path d="M569 313 L569 329" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M573.50 321.00 L569 329 L564.50 321.00" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="406" y="329" width="326" height="58" rx="11" fill="#ffffff" stroke="#d0d7de" stroke-width="1.4"/>
+<g transform="translate(422 345.0) scale(1.0833333333333333)" fill="none" stroke="#1f2328" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c-6 6-6 14 0 20M12 2c6 6 6 14 0 20"/></g>
+<text x="460" y="355.0" font-size="19" font-weight="600" text-anchor="start" fill="#1f2328">VPN egress</text>
+<text x="460" y="377.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Through AdGuard VPN</text>
+<g transform="translate(410 414) scale(0.8333333333333334)" fill="none" stroke="#57606a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/></g>
+<text x="438" y="430" font-size="16" font-weight="600" text-anchor="start" fill="#1f2328">Explicit proxy setup required</text>
+</g></svg>

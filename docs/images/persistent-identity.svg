@@ -1,97 +1,25 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-
-
-
-<svg width="414pt" height="551pt"
- viewBox="0.00 0.00 413.56 550.81" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(17.28 533.53)">
-<title>G</title>
-<polygon fill="#f8fafc" stroke="transparent" points="-17.28,17.28 -17.28,-533.53 396.28,-533.53 396.28,17.28 -17.28,17.28"/>
-<text text-anchor="middle" x="189.5" y="-496.25" font-family="DejaVu Sans" font-size="20.00" fill="#243247">Persistent container identity</text>
-
-<g id="node1" class="node">
-<title>A</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M283,-486.25C283,-486.25 113,-486.25 113,-486.25 107,-486.25 101,-480.25 101,-474.25 101,-474.25 101,-462.25 101,-462.25 101,-456.25 107,-450.25 113,-450.25 113,-450.25 283,-450.25 283,-450.25 289,-450.25 295,-456.25 295,-462.25 295,-462.25 295,-474.25 295,-474.25 295,-480.25 289,-486.25 283,-486.25"/>
-<text text-anchor="middle" x="198" y="-464.85" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Gateway before recreate</text>
-</g>
-
-<g id="node2" class="node">
-<title>V</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M290.5,-399.6C290.5,-402.79 249.04,-405.38 198,-405.38 146.96,-405.38 105.5,-402.79 105.5,-399.6 105.5,-399.6 105.5,-347.65 105.5,-347.65 105.5,-344.46 146.96,-341.87 198,-341.87 249.04,-341.87 290.5,-344.46 290.5,-347.65 290.5,-347.65 290.5,-399.6 290.5,-399.6"/>
-<path fill="none" stroke="#15803d" stroke-width="1.3" d="M290.5,-399.6C290.5,-396.42 249.04,-393.83 198,-393.83 146.96,-393.83 105.5,-396.42 105.5,-399.6"/>
-<text text-anchor="middle" x="198" y="-377.23" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">Persistent data mount /</text>
-<text text-anchor="middle" x="198" y="-363.23" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">identity/mac</text>
-</g>
-
-<g id="edge1" class="edge">
-<title>A&#45;&gt;V</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M198,-449.83C198,-439.4 198,-425.72 198,-412.89"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="200.52,-412.67 198,-405.47 195.48,-412.67 200.52,-412.67"/>
-<text text-anchor="middle" x="246" y="-425.25" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Save effective MAC</text>
-</g>
-
-<g id="node3" class="node">
-<title>B</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M274,-297C274,-297 122,-297 122,-297 116,-297 110,-291 110,-285 110,-285 110,-273 110,-273 110,-267 116,-261 122,-261 122,-261 274,-261 274,-261 280,-261 286,-267 286,-273 286,-273 286,-285 286,-285 286,-291 280,-297 274,-297"/>
-<text text-anchor="middle" x="198" y="-275.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Replacement gateway</text>
-</g>
-
-<g id="edge2" class="edge">
-<title>V&#45;&gt;B</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M198,-341.78C198,-329.72 198,-316.09 198,-304.7"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="200.52,-304.42 198,-297.22 195.48,-304.42 200.52,-304.42"/>
-<text text-anchor="middle" x="241" y="-317" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Read and reapply</text>
-</g>
-
-<g id="node4" class="node">
-<title>C</title>
-<polygon fill="#fef3c7" stroke="#b45309" stroke-width="1.3" points="198,-226 17,-194 198,-162 379,-194 198,-226"/>
-<text text-anchor="middle" x="198" y="-190.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Effective MAC verified?</text>
-</g>
-
-<g id="edge3" class="edge">
-<title>B&#45;&gt;C</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M198,-260.8C198,-252.86 198,-243.08 198,-233.51"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="200.52,-233.47 198,-226.27 195.48,-233.47 200.52,-233.47"/>
-</g>
-
-<g id="node5" class="node">
-<title>D</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M167,-117C167,-117 51,-117 51,-117 45,-117 39,-111 39,-105 39,-105 39,-93 39,-93 39,-87 45,-81 51,-81 51,-81 167,-81 167,-81 173,-81 179,-87 179,-93 179,-93 179,-105 179,-105 179,-111 173,-117 167,-117"/>
-<text text-anchor="middle" x="109" y="-95.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">Continue startup</text>
-</g>
-
-<g id="edge4" class="edge">
-<title>C&#45;&gt;D</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M172.26,-166.1C159.05,-152.3 143.15,-135.68 130.59,-122.56"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="132.23,-120.63 125.43,-117.17 128.59,-124.11 132.23,-120.63"/>
-<text text-anchor="middle" x="159" y="-137" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Yes</text>
-</g>
-
-<g id="node6" class="node">
-<title>E</title>
-<path fill="#fee2e2" stroke="#b91c1c" stroke-width="1.3" d="M357.5,-117C357.5,-117 214.5,-117 214.5,-117 208.5,-117 202.5,-111 202.5,-105 202.5,-105 202.5,-93 202.5,-93 202.5,-87 208.5,-81 214.5,-81 214.5,-81 357.5,-81 357.5,-81 363.5,-81 369.5,-87 369.5,-93 369.5,-93 369.5,-105 369.5,-105 369.5,-111 363.5,-117 357.5,-117"/>
-<text text-anchor="middle" x="286" y="-95.6" font-family="DejaVu Sans" font-size="13.00" fill="#7f1d1d">Exit 78 before OAuth</text>
-</g>
-
-<g id="edge5" class="edge">
-<title>C&#45;&gt;E</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M223.45,-166.1C236.51,-152.3 252.24,-135.68 264.65,-122.56"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="266.64,-124.13 269.76,-117.17 262.98,-120.67 266.64,-124.13"/>
-<text text-anchor="middle" x="259" y="-137" font-family="DejaVu Sans" font-size="10.00" fill="#334155">No</text>
-</g>
-
-<g id="node7" class="node">
-<title>F</title>
-<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M206,-46C206,-46 12,-46 12,-46 6,-46 0,-40 0,-34 0,-34 0,-12 0,-12 0,-6 6,0 12,0 12,0 206,0 206,0 212,0 218,-6 218,-12 218,-12 218,-34 218,-34 218,-40 212,-46 206,-46"/>
-<text text-anchor="middle" x="109" y="-26.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Device approval may still be</text>
-<text text-anchor="middle" x="109" y="-12.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">required</text>
-</g>
-
-<g id="edge6" class="edge">
-<title>D&#45;&gt;F</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M109,-80.84C109,-72.68 109,-62.71 109,-53.4"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="111.52,-53.33 109,-46.13 106.48,-53.33 111.52,-53.33"/>
-</g>
-</g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 760 300" role="img" aria-labelledby="title desc"><title id="title">Persistent container identity</title><desc id="desc">The saved effective MAC in persistent data is reapplied across gateway recreation. OAuth reuse is not guaranteed.</desc><g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+<rect x="12" y="12" width="358" height="146" rx="15" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.4"/>
+<text x="30" y="38" font-size="15" font-weight="600" text-anchor="start" fill="#57606a">BEFORE RECREATE</text>
+<rect x="390" y="12" width="358" height="146" rx="15" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.4"/>
+<text x="408" y="38" font-size="15" font-weight="600" text-anchor="start" fill="#57606a">AFTER RECREATE</text>
+<rect x="30" y="54" width="322" height="84" rx="11" fill="#ffffff" stroke="#d0d7de" stroke-width="1.4"/>
+<g transform="translate(179.0 65) scale(1.0)" fill="none" stroke="#1f2328" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></g>
+<text x="191.0" y="103" font-size="19" font-weight="600" text-anchor="middle" fill="#1f2328">Gateway A</text>
+<text x="191.0" y="124" font-size="15" font-weight="400" text-anchor="middle" fill="#57606a">Effective MAC: 02:…:01</text>
+<rect x="408" y="54" width="322" height="84" rx="11" fill="#e9f6ee" stroke="#9bc9ab" stroke-width="1.4"/>
+<g transform="translate(557.0 65) scale(1.0)" fill="none" stroke="#176f40" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></g>
+<text x="569.0" y="103" font-size="19" font-weight="600" text-anchor="middle" fill="#176f40">Gateway B</text>
+<text x="569.0" y="124" font-size="15" font-weight="400" text-anchor="middle" fill="#57606a">Effective MAC: 02:…:01</text>
+<path d="M191 158 L191 188" stroke="#768390" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M195.50 180.00 L191 188 L186.50 180.00" stroke="#768390" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M569 188 L569 158" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M564.50 166.00 L569 158 L573.50 166.00" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="207" y="180" font-size="15" font-weight="500" text-anchor="start" fill="#57606a">Save</text>
+<text x="585" y="180" font-size="15" font-weight="500" text-anchor="start" fill="#176f40">Restore</text>
+<rect x="30" y="188" width="700" height="72" rx="11" fill="#e9f6ee" stroke="#9bc9ab" stroke-width="1.4"/>
+<g transform="translate(46 211.0) scale(1.0833333333333333)" fill="none" stroke="#176f40" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 5c0 2-4 4-9 4S3 7 3 5s4-4 9-4 9 2 9 4ZM3 5v14c0 2 4 4 9 4s9-2 9-4V5M3 12c0 2 4 4 9 4s9-2 9-4"/></g>
+<text x="84" y="221.0" font-size="19" font-weight="600" text-anchor="start" fill="#176f40">Persistent data volume</text>
+<text x="84" y="243.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">identity/mac  •  saved effective MAC address</text>
+<text x="380" y="287" font-size="15" font-weight="400" text-anchor="middle" fill="#57606a">Preserves effective MAC, not guaranteed OAuth session reuse.</text>
+</g></svg>

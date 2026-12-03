@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="410" viewBox="0 0 760 410" role="img" aria-labelledby="title desc"><title id="title">Workload admission and lifecycle</title><desc id="desc">Start gateway, wait for local readiness and explicitly admit stopped workloads. Before restart stop workloads, after recreate recreate namespace reference and re-admit.</desc><g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+<text x="20" y="30" font-size="23" font-weight="650" text-anchor="start" fill="#e6edf3">Start only after readiness</text>
+<text x="20" y="52" font-size="16" font-weight="400" text-anchor="start" fill="#a4afbd">Host admission is an explicit operation, not an automatic workload scheduler.</text>
+<rect x="20" y="81" width="220" height="84" rx="11" fill="#30291b" stroke="#725b2f" stroke-width="1.4"/>
+<g transform="translate(118.0 92) scale(1.0)" fill="none" stroke="#efc66f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10V7a6 6 0 0 1 12 0v3M4 10h16v11H4zM12 14v3"/></g>
+<text x="130.0" y="130" font-size="19" font-weight="600" text-anchor="middle" fill="#efc66f">Gateway starts</text>
+<text x="130.0" y="151" font-size="15" font-weight="400" text-anchor="middle" fill="#a4afbd">Admission closed</text>
+<rect x="270" y="81" width="220" height="84" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(368.0 92) scale(1.0)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 21 7v5c0 5-4 8-9 10-5-2-9-5-9-10V7l9-4ZM8 12l3 3 5-6"/></g>
+<text x="380.0" y="130" font-size="19" font-weight="600" text-anchor="middle" fill="#6bda91">Policy ready</text>
+<text x="380.0" y="151" font-size="15" font-weight="400" text-anchor="middle" fill="#a4afbd">VPN + local DNS</text>
+<rect x="520" y="81" width="220" height="84" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(618.0 92) scale(1.0)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16l13-8L7 4Z"/></g>
+<text x="630.0" y="130" font-size="19" font-weight="600" text-anchor="middle" fill="#6bda91">Admit workload</text>
+<text x="630.0" y="151" font-size="15" font-weight="400" text-anchor="middle" fill="#a4afbd">Host command</text>
+<path d="M240 123 L270 123" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M262.00 118.50 L270 123 L262.00 127.50" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M490 123 L520 123" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M512.00 118.50 L520 123 L512.00 127.50" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="12" y="190" width="736" height="182" rx="15" fill="#161b22" stroke="#30363d" stroke-width="1.4"/>
+<text x="30" y="218" font-size="15" font-weight="600" text-anchor="start" fill="#a4afbd">BEFORE RESTART OR RECREATE</text>
+<rect x="30" y="234" width="216" height="84" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(126.0 245) scale(1.0)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10H7zM22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"/></g>
+<text x="138.0" y="283" font-size="19" font-weight="600" text-anchor="middle" fill="#e6edf3">Stop workload</text>
+<text x="138.0" y="304" font-size="15" font-weight="400" text-anchor="middle" fill="#a4afbd">Before gateway</text>
+<rect x="272" y="234" width="216" height="84" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(368.0 245) scale(1.0)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 9a8 8 0 0 0-14-3L3 9m0-6v6h6M4 15a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></g>
+<text x="380.0" y="283" font-size="19" font-weight="600" text-anchor="middle" fill="#e6edf3">Restart / recreate</text>
+<text x="380.0" y="304" font-size="15" font-weight="400" text-anchor="middle" fill="#a4afbd">Refresh namespace*</text>
+<rect x="514" y="234" width="216" height="84" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(610.0 245) scale(1.0)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></g>
+<text x="622.0" y="283" font-size="19" font-weight="600" text-anchor="middle" fill="#6bda91">Re-admit</text>
+<text x="622.0" y="304" font-size="15" font-weight="400" text-anchor="middle" fill="#a4afbd">After readiness</text>
+<path d="M246 276 L272 276" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M264.00 271.50 L272 276 L264.00 280.50" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M488 276 L514 276" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M506.00 271.50 L514 276 L506.00 280.50" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="30" y="345" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">* Recreate the workload with the new gateway namespace after gateway recreate.</text>
+<text x="380" y="394" font-size="15" font-weight="400" text-anchor="middle" fill="#a4afbd">Keep independent workload auto-start disabled.</text>
+</g></svg>

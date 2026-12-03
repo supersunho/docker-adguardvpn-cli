@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="398" viewBox="0 0 760 398" role="img" aria-labelledby="title desc"><title id="title">Preventive firewall policy</title><desc id="desc">Separate cgroups share a network namespace. Policy permits verified gateway endpoint traffic and authorized mode-specific paths and drops unauthorized egress, subject to documented exceptions.</desc><g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+<rect x="12" y="12" width="736" height="248" rx="15" fill="#161b22" stroke="#30363d" stroke-width="1.4"/>
+<text x="30" y="38" font-size="15" font-weight="600" text-anchor="start" fill="#a4afbd">SHARED NETWORK NAMESPACE  /  SEPARATE CGROUPS</text>
+<rect x="30" y="55" width="335" height="76" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(46 80.0) scale(1.0833333333333333)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 21 7v5c0 5-4 8-9 10-5-2-9-5-9-10V7l9-4ZM8 12l3 3 5-6"/></g>
+<text x="84" y="90.0" font-size="19" font-weight="600" text-anchor="start" fill="#6bda91">VPN gateway</text>
+<text x="84" y="112.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Trusted gateway cgroup</text>
+<rect x="395" y="55" width="335" height="76" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(411 80.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></g>
+<text x="449" y="90.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">Application workload</text>
+<text x="449" y="112.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Separate, unprivileged cgroup</text>
+<path d="M197 131 L197 146 L380 146" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M562 131 L562 146 L380 146" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M380 146 L380 164" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M384.50 156.00 L380 164 L375.50 156.00" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="94" y="164" width="572" height="77" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(114 185) scale(1.1666666666666667)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10V7a6 6 0 0 1 12 0v3M4 10h16v11H4zM12 14v3"/></g>
+<text x="155" y="193" font-size="23" font-weight="650" text-anchor="start" fill="#e6edf3">nftables outbound policy</text>
+<text x="155" y="219" font-size="16" font-weight="400" text-anchor="start" fill="#a4afbd">Gateway cgroup + endpoint tuple  /  mode-specific paths</text>
+<path d="M380 241 L380 280 L197 280 L197 302" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M201.50 294.00 L197 302 L192.50 294.00" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M380 280 L562 280 L562 302" stroke="#ff939f" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M566.50 294.00 L562 302 L557.50 294.00" stroke="#ff939f" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="30" y="302" width="335" height="68" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(46 323.0) scale(1.0833333333333333)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></g>
+<text x="84" y="333.0" font-size="19" font-weight="600" text-anchor="start" fill="#6bda91">Allowed paths</text>
+<text x="84" y="355.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">VPN and approved exceptions</text>
+<rect x="395" y="302" width="335" height="68" rx="11" fill="#321e25" stroke="#79414c" stroke-width="1.4"/>
+<g transform="translate(411 323.0) scale(1.0833333333333333)" fill="none" stroke="#ff939f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10H7zM22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"/></g>
+<text x="449" y="333.0" font-size="19" font-weight="600" text-anchor="start" fill="#ff939f">Default DROP</text>
+<text x="449" y="355.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Unauthorized direct egress</text>
+<text x="380" y="390" font-size="15" font-weight="400" text-anchor="middle" fill="#a4afbd">Conceptual policy • host and Docker daemon must be trusted.</text>
+</g></svg>

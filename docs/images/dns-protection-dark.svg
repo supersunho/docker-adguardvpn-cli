@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="396" viewBox="0 0 760 396" role="img" aria-labelledby="title desc"><title id="title">DNS protection</title><desc id="desc">With preventive firewall, workload TCP and UDP port 53 is redirected to local DNS service. DNS upstream uses selected VPN path and optional DoH.</desc><g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+<rect x="20" y="14" width="720" height="60" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(36 31.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8v8l9 5 9-5V8l-9-5ZM3 8l9 5 9-5M12 13v8M7.5 5.5l9 5"/></g>
+<text x="74" y="41.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">Workload DNS query</text>
+<text x="74" y="63.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">TCP / UDP port 53</text>
+<path d="M380 74 L380 94" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M384.50 86.00 L380 94 L375.50 86.00" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20" y="94" width="720" height="60" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(36 111.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h5v5H4zM15 15h5v5h-5zM9 6h6a4 4 0 0 1 0 8h-6a4 4 0 0 0 0 8h3"/></g>
+<text x="74" y="121.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">nftables redirect</text>
+<text x="74" y="143.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Local DNS listeners</text>
+<path d="M380 154 L380 174" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M384.50 166.00 L380 174 L375.50 166.00" stroke="#8492a3" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20" y="174" width="720" height="60" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(36 191.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v6H4zM4 14h16v6H4zM7 7h1M7 17h1M11 7h5M11 17h5"/></g>
+<text x="74" y="201.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">Local DNS proxy</text>
+<text x="74" y="223.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Configured upstream path</text>
+<path d="M380 234 L380 250 L197 250 L197 266" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M201.50 258.00 L197 266 L192.50 258.00" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M380 250 L562 250 L562 266" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M566.50 258.00 L562 266 L557.50 258.00" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="30" y="266" width="335" height="60" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(46 283.0) scale(1.0833333333333333)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v7M5 14v-4h14v4M9 3h6v6H9zM2 14h6v6H2zM16 14h6v6h-6z"/></g>
+<text x="84" y="293.0" font-size="19" font-weight="600" text-anchor="start" fill="#6bda91">TUN path</text>
+<text x="84" y="315.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Bind to VPN tunnel</text>
+<rect x="395" y="266" width="335" height="60" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(411 283.0) scale(1.0833333333333333)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/></g>
+<text x="449" y="293.0" font-size="19" font-weight="600" text-anchor="start" fill="#6bda91">SOCKS path</text>
+<text x="449" y="315.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Via local proxy</text>
+<path d="M197 326 L197 340 L380 340" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M562 326 L562 340 L380 340" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M380 340 L380 351" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M384.50 343.00 L380 351 L375.50 343.00" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="128" y="351" width="504" height="36" rx="9" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<text x="380" y="375" font-size="17" font-weight="600" text-anchor="middle" fill="#6bda91">VPN-reachable DNS upstream • optional DoH</text>
+</g></svg>

@@ -2,11 +2,15 @@
 
 Run [AdGuard VPN CLI](https://github.com/AdguardTeam/AdGuardVPNCLI) in Docker with browser-based device authorization. Use TUN to route containers through the gateway, or SOCKS5 for applications that can select a proxy. The reactive kill switch is enabled by default. The preventive firewall and automatic reconnect are optional.
 
-[Quick start](#getting-started) · [Connection modes](#how-to-use) · [Firewall](#preventive-firewall) · [Reconnect](#kill-switch-and-smart-reconnect) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Release status](#uat-and-platform-status)
+[Quick start](#getting-started) · [TUN / SOCKS5](#how-to-use) · [Firewall](#preventive-firewall) · [Reconnect](#kill-switch-and-smart-reconnect) · [Configuration](#configuration) · [Release status](#uat-and-platform-status) · [Troubleshooting](#troubleshooting)
 
 ## Architecture
 
-![Architecture: separate Docker workloads use a TUN route or SOCKS5 listener in the VPN gateway. The optional firewall controls shared-namespace egress; the AdGuard CLI connects to the VPN server.](docs/images/architecture.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/architecture.svg">
+  <img alt="Architecture: separate Docker workloads use a TUN route or SOCKS5 listener in the VPN gateway. The optional firewall controls shared-namespace egress; the AdGuard CLI connects to the VPN server." src="docs/images/architecture.svg" width="760">
+</picture>
 
 The gateway owns the VPN connection. TUN and SOCKS5 are alternative modes; the preventive firewall and Smart Reconnect are independent opt-ins. Workloads share the gateway's network namespace, not its trusted cgroup, when using preventive protection.
 
@@ -44,7 +48,11 @@ docker compose exec adguard-vpn-cli adguardvpn-cli status
 
 ### What happens after startup
 
-![Startup and device authorization](docs/images/startup-authentication.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/startup-authentication-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/startup-authentication.svg">
+  <img alt="Startup and device authorization" src="docs/images/startup-authentication.svg" width="760">
+</picture>
 
 The published image runs as UID/GID `1001:1001`. `PUID` and `PGID` apply when building a custom image. The default Compose file uses `supersunho/adguardvpn-cli:latest`. Pin a published version for repeatable deployments. Images are available on Docker Hub (`supersunho/adguardvpn-cli`) and GHCR (`ghcr.io/supersunho/docker-adguardvpn-cli`) for `linux/amd64`, `linux/arm64`, and `linux/arm/v7`.
 
@@ -83,7 +91,11 @@ Approve a new device link whenever the CLI requests one, including after a resta
 <details>
 <summary>OAuth retry and reset behavior</summary>
 
-![OAuth retry and reset](docs/images/oauth-retry.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/oauth-retry-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/oauth-retry.svg">
+  <img alt="OAuth retry and reset" src="docs/images/oauth-retry.svg" width="760">
+</picture>
 
 `ADGUARD_AUTH_TIMEOUT` is the total login budget per startup (900 seconds by default). Attempts normally last up to 180 seconds or the remaining budget. The service may expire a device code earlier. After a failed attempt that issued a code, the wrapper clears the CLI configuration that holds it before retrying. It reapplies environment-managed CLI settings after login.
 
@@ -95,7 +107,11 @@ After `ADGUARD_AUTH_RESET_AFTER_FAILURES` failed login runs (default 3), the wra
 
 Set `ADGUARD_CONNECTION_TYPE` in `.env` to choose the gateway mode. For SOCKS, configure the application to use `socks5h://127.0.0.1:1080` from the shared namespace. A plain SOCKS deployment can omit `/dev/net/tun`. The preventive firewall and persistent identity still require `NET_ADMIN`.
 
-![TUN and SOCKS5 connection modes](docs/images/connection-modes.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/connection-modes-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/connection-modes.svg">
+  <img alt="TUN and SOCKS5 connection modes" src="docs/images/connection-modes.svg" width="760">
+</picture>
 
 | | TUN (AUTO) | SOCKS5 |
 | --- | --- | --- |
@@ -138,7 +154,11 @@ services:
 
 The preventive firewall is an opt-in outbound policy for shared-network workloads. It separates gateway and workload cgroups, uses approved endpoint tuples and mode-specific paths, and denies unauthorized direct egress.
 
-![Preventive firewall policy](docs/images/firewall-policy.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/firewall-policy-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/firewall-policy.svg">
+  <img alt="Preventive firewall policy" src="docs/images/firewall-policy.svg" width="760">
+</picture>
 
 This is a conceptual policy view, not a literal chain or rule-order listing. The gateway cgroup and the host operator are trusted.
 
@@ -158,7 +178,11 @@ Start the gateway with `docker compose -f docker-compose.yml -f compose.firewall
 
 ### Workload admission and lifecycle
 
-![Workload admission and lifecycle](docs/images/workload-lifecycle.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workload-lifecycle-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/workload-lifecycle.svg">
+  <img alt="Workload admission and lifecycle" src="docs/images/workload-lifecycle.svg" width="760">
+</picture>
 
 Admission checks local readiness, not the success of every upstream request. Keep independent workload auto-start disabled. The lifecycle above assumes the documented host-side procedure is followed.
 
@@ -175,7 +199,11 @@ Admission checks local readiness, not the success of every upstream request. Kee
 
 With preventive protection enabled, workload TCP/UDP DNS requests are redirected to local DNS listeners. The configured upstream path determines how requests leave the gateway.
 
-![DNS protection](docs/images/dns-protection.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dns-protection-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/dns-protection.svg">
+  <img alt="DNS protection" src="docs/images/dns-protection.svg" width="760">
+</picture>
 
 A listening local DNS service does not prove that the upstream responds. Test DNS from an admitted workload. DoH is optional; when it is unset, the configured TCP/UDP path must be reachable through the VPN.
 
@@ -183,7 +211,11 @@ A listening local DNS service does not prove that the upstream responds. Test DN
 
 The reactive kill switch monitors public IP and exits on exhausted probes or leaks beyond the configured tolerance. Disabling `ADGUARD_USE_KILL_SWITCH` selects the status supervisor. A firewall integrity failure still closes admission and terminates the gateway.
 
-![Reactive versus preventive protection: monitoring responds after a failure, while intact preventive rules deny unauthorized direct egress before detection.](docs/images/leak-protection.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/leak-protection-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/leak-protection.svg">
+  <img alt="Reactive versus preventive protection: monitoring responds after a failure, while intact preventive rules deny unauthorized direct egress before detection." src="docs/images/leak-protection.svg" width="760">
+</picture>
 
 The two mechanisms are complementary. The preventive policy must remain installed and valid; privileged removal can create an exposure window. The diagram is conceptual, not a measured timing guarantee.
 
@@ -194,9 +226,13 @@ The two mechanisms are complementary. The preventive policy must remain installe
 
 ### Recovery flow
 
-![Smart Reconnect and Failover](docs/images/smart-reconnect.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/smart-reconnect-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/smart-reconnect.svg">
+  <img alt="Smart Reconnect and Failover" src="docs/images/smart-reconnect.svg" width="760">
+</picture>
 
-Enable bounded recovery with `ADGUARD_AUTO_RECONNECT=true`. The default limit is 3 attempts, with a 5-second base backoff (see the [configuration reference](#configuration)). Leak and integrity failures do not trigger Smart Reconnect.
+Enable bounded recovery with `ADGUARD_AUTO_RECONNECT=true`. If preventive protection is enabled, quarantine precedes recovery; successful recovery restores policy and local DNS readiness. The default limit is 3 attempts, with a 5-second base backoff (see the [configuration reference](#configuration)). Leak and integrity failures do not trigger Smart Reconnect.
 
 ## Persistent Container Identity
 
@@ -204,7 +240,11 @@ Set `ADGUARD_PERSISTENT_IDENTITY=true` to keep the effective MAC of the gateway'
 
 The feature requires `NET_ADMIN`, the image's sudo configuration, and a separate data mount per gateway. If applying or verifying the MAC fails, startup exits with code `78` before OAuth. The default Docker bridge setup is the verified target.
 
-![Persistent container identity](docs/images/persistent-identity.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/persistent-identity-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/persistent-identity.svg">
+  <img alt="Persistent container identity" src="docs/images/persistent-identity.svg" width="760">
+</picture>
 
 <details>
 <summary>Verify or rotate the saved MAC</summary>
@@ -309,7 +349,7 @@ Start with [`.env.example`](.env.example). Most deployments only need a mode and
 
 </details>
 
-For remote SOCKS access, configure proxy credentials and host firewall rules before changing the localhost binding. `0.0.0.0` is a bind address. Use the OAuth browser flow for authentication.
+For remote SOCKS access with the preventive firewall disabled, configure proxy credentials and host firewall rules before changing the localhost binding. Preventive SOCKS firewall mode requires the loopback listener. `0.0.0.0` is a bind address. Use the OAuth browser flow for authentication.
 
 ## Location
 

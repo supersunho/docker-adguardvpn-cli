@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="388" viewBox="0 0 760 388" role="img" aria-labelledby="title desc"><title id="title">OAuth retries</title><desc id="desc">Within the total budget, approve latest device code. Failures after code issuance clear pending CLI configuration; failures before code issuance retry without cleanup. Exhaustion counts one failed run.</desc><g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+<text x="20" y="30" font-size="23" font-weight="650" text-anchor="start" fill="#e6edf3">Bounded OAuth retries</text>
+<text x="20" y="52" font-size="16" font-weight="400" text-anchor="start" fill="#a4afbd">900 s startup budget by default • individual attempts normally up to 180 s</text>
+<rect x="20" y="80" width="330" height="66" rx="11" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+<g transform="translate(36 100.0) scale(1.0833333333333333)" fill="none" stroke="#e6edf3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9a5 5 0 1 1-5-5 5 5 0 0 1 5 5Zm-1 4 8 8m-4-4 3-3"/></g>
+<text x="74" y="110.0" font-size="19" font-weight="600" text-anchor="start" fill="#e6edf3">Device authorization</text>
+<text x="74" y="132.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Use the latest link</text>
+<path d="M350 113 L410 113" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M402.00 108.50 L410 113 L402.00 117.50" stroke="#6bda91" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="410" y="80" width="330" height="66" rx="11" fill="#142b21" stroke="#326c48" stroke-width="1.4"/>
+<g transform="translate(426 100.0) scale(1.0833333333333333)" fill="none" stroke="#6bda91" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></g>
+<text x="464" y="110.0" font-size="19" font-weight="600" text-anchor="start" fill="#6bda91">Login succeeds</text>
+<text x="464" y="132.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Reapply managed CLI settings</text>
+<path d="M185 146 L185 172" stroke="#efc66f" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M189.50 164.00 L185 172 L180.50 164.00" stroke="#efc66f" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20" y="172" width="330" height="65" rx="11" fill="#30291b" stroke="#725b2f" stroke-width="1.4"/>
+<g transform="translate(36 191.5) scale(1.0833333333333333)" fill="none" stroke="#efc66f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3ZM12 9v5M12 17v1"/></g>
+<text x="74" y="201.5" font-size="19" font-weight="600" text-anchor="start" fill="#efc66f">Attempt fails</text>
+<text x="74" y="223.5" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Inspect device-code result</text>
+<path d="M350 204 L410 204" stroke="#efc66f" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M402.00 199.50 L410 204 L402.00 208.50" stroke="#efc66f" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="410" y="172" width="330" height="65" rx="11" fill="#30291b" stroke="#725b2f" stroke-width="1.4"/>
+<g transform="translate(426 191.5) scale(1.0833333333333333)" fill="none" stroke="#efc66f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 9a8 8 0 0 0-14-3L3 9m0-6v6h6M4 15a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></g>
+<text x="464" y="201.5" font-size="19" font-weight="600" text-anchor="start" fill="#efc66f">Retry within budget</text>
+<text x="464" y="223.5" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Clear config only if code issued</text>
+<path d="M185 237 L185 291" stroke="#ff939f" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M189.50 283.00 L185 291 L180.50 283.00" stroke="#ff939f" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="198" y="269" font-size="15" font-weight="500" text-anchor="start" fill="#ff939f">If budget exhausted</text>
+<text x="575" y="264" font-size="15" font-weight="500" text-anchor="middle" fill="#efc66f">Return to device authorization</text>
+<rect x="20" y="291" width="720" height="66" rx="11" fill="#321e25" stroke="#79414c" stroke-width="1.4"/>
+<g transform="translate(36 311.0) scale(1.0833333333333333)" fill="none" stroke="#ff939f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10H7zM22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"/></g>
+<text x="74" y="321.0" font-size="19" font-weight="600" text-anchor="start" fill="#ff939f">Startup fails</text>
+<text x="74" y="343.0" font-size="15" font-weight="400" text-anchor="start" fill="#a4afbd">Count one failed run; threshold reset preserves wrapper settings</text>
+</g></svg>

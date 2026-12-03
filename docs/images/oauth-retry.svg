@@ -1,179 +1,34 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-
-
-
-<svg width="881pt" height="851pt"
- viewBox="0.00 0.00 880.56 850.56" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(17.28 833.28)">
-<title>G</title>
-<polygon fill="#f8fafc" stroke="transparent" points="-17.28,17.28 -17.28,-833.28 863.28,-833.28 863.28,17.28 -17.28,17.28"/>
-<text text-anchor="middle" x="423" y="-796" font-family="DejaVu Sans" font-size="20.00" fill="#243247">OAuth retry and reset</text>
-
-<g id="node1" class="node">
-<title>A</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M253,-786C253,-786 153,-786 153,-786 147,-786 141,-780 141,-774 141,-774 141,-762 141,-762 141,-756 147,-750 153,-750 153,-750 253,-750 253,-750 259,-750 265,-756 265,-762 265,-762 265,-774 265,-774 265,-780 259,-786 253,-786"/>
-<text text-anchor="middle" x="203" y="-764.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Start login run</text>
-</g>
-
-<g id="node2" class="node">
-<title>B</title>
-<polygon fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" points="203,-715 0,-683 203,-651 406,-683 203,-715"/>
-<text text-anchor="middle" x="203" y="-679.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Device approval required?</text>
-</g>
-
-<g id="edge1" class="edge">
-<title>A&#45;&gt;B</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M203,-749.8C203,-741.86 203,-732.08 203,-722.51"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="205.52,-722.47 203,-715.27 200.48,-722.47 205.52,-722.47"/>
-</g>
-
-<g id="node3" class="node">
-<title>H</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M265,-402C265,-402 101,-402 101,-402 95,-402 89,-396 89,-390 89,-390 89,-378 89,-378 89,-372 95,-366 101,-366 101,-366 265,-366 265,-366 271,-366 277,-372 277,-378 277,-378 277,-390 277,-390 277,-396 271,-402 265,-402"/>
-<text text-anchor="middle" x="183" y="-380.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">Reuse accepted session</text>
-</g>
-
-<g id="edge2" class="edge">
-<title>B&#45;&gt;H</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M200.92,-651.06C196.93,-591.86 188.3,-463.69 184.67,-409.74"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="187.17,-409.35 184.17,-402.33 182.14,-409.68 187.17,-409.35"/>
-<text text-anchor="middle" x="202" y="-545" font-family="DejaVu Sans" font-size="10.00" fill="#334155">No</text>
-</g>
-
-<g id="node4" class="node">
-<title>C</title>
-<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M410.5,-606C410.5,-606 253.5,-606 253.5,-606 247.5,-606 241.5,-600 241.5,-594 241.5,-594 241.5,-582 241.5,-582 241.5,-576 247.5,-570 253.5,-570 253.5,-570 410.5,-570 410.5,-570 416.5,-570 422.5,-576 422.5,-582 422.5,-582 422.5,-594 422.5,-594 422.5,-600 416.5,-606 410.5,-606"/>
-<text text-anchor="middle" x="332" y="-584.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Use newest device link</text>
-</g>
-
-<g id="edge3" class="edge">
-<title>B&#45;&gt;C</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M238.59,-656.34C258.56,-641.95 283.18,-624.19 302.14,-610.53"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="303.97,-612.32 308.33,-606.06 301.02,-608.23 303.97,-612.32"/>
-<text text-anchor="middle" x="291" y="-626" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Yes</text>
-</g>
-
-<g id="node12" class="node">
-<title>L</title>
-<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M293.5,-307C293.5,-307 72.5,-307 72.5,-307 66.5,-307 60.5,-301 60.5,-295 60.5,-295 60.5,-273 60.5,-273 60.5,-267 66.5,-261 72.5,-261 72.5,-261 293.5,-261 293.5,-261 299.5,-261 305.5,-267 305.5,-273 305.5,-273 305.5,-295 305.5,-295 305.5,-301 299.5,-307 293.5,-307"/>
-<text text-anchor="middle" x="183" y="-287.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">Apply environment&#45;managed CLI</text>
-<text text-anchor="middle" x="183" y="-273.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">settings</text>
-</g>
-
-<g id="edge14" class="edge">
-<title>H&#45;&gt;L</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M183,-365.93C183,-351.76 183,-331.28 183,-314.46"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="185.52,-314.23 183,-307.03 180.48,-314.23 185.52,-314.23"/>
-</g>
-
-<g id="node5" class="node">
-<title>D</title>
-<polygon fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" points="355,-525 218,-493 355,-461 492,-493 355,-525"/>
-<text text-anchor="middle" x="355" y="-489.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Login succeeds?</text>
-</g>
-
-<g id="edge4" class="edge">
-<title>C&#45;&gt;D</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M336.22,-569.94C338.96,-558.87 342.63,-544.01 346,-530.37"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="348.45,-530.97 347.73,-523.38 343.56,-529.76 348.45,-530.97"/>
-</g>
-
-<g id="edge5" class="edge">
-<title>D&#45;&gt;H</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M318.52,-469.31C288.45,-450.6 246.13,-424.27 216.81,-406.04"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="217.84,-403.71 210.4,-402.04 215.18,-407.99 217.84,-403.71"/>
-<text text-anchor="middle" x="283" y="-436" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Yes</text>
-</g>
-
-<g id="node6" class="node">
-<title>E</title>
-<polygon fill="#fef3c7" stroke="#b45309" stroke-width="1.3" points="479,-416 300,-384 479,-352 658,-384 479,-416"/>
-<text text-anchor="middle" x="479" y="-380.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Retry budget remains?</text>
-</g>
-
-<g id="edge6" class="edge">
-<title>D&#45;&gt;E</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M383.45,-467.45C401.2,-452.13 424.21,-432.28 443.2,-415.89"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="445.15,-417.54 448.95,-410.93 441.86,-413.72 445.15,-417.54"/>
-<text text-anchor="middle" x="428" y="-436" font-family="DejaVu Sans" font-size="10.00" fill="#334155">No</text>
-</g>
-
-<g id="node7" class="node">
-<title>F</title>
-<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M524,-307C524,-307 356,-307 356,-307 350,-307 344,-301 344,-295 344,-295 344,-273 344,-273 344,-267 350,-261 356,-261 356,-261 524,-261 524,-261 530,-261 536,-267 536,-273 536,-273 536,-295 536,-295 536,-301 530,-307 524,-307"/>
-<text text-anchor="middle" x="440" y="-287.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">If code was issued, clear</text>
-<text text-anchor="middle" x="440" y="-273.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">pending&#45;code CLI config</text>
-</g>
-
-<g id="edge7" class="edge">
-<title>E&#45;&gt;F</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M466.79,-354.12C464.19,-347.84 461.47,-341.21 459,-335 456.38,-328.41 453.63,-321.3 451.06,-314.57"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="453.27,-313.3 448.36,-307.46 448.56,-315.09 453.27,-313.3"/>
-<text text-anchor="middle" x="467" y="-327" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Yes</text>
-</g>
-
-<g id="node8" class="node">
-<title>G</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M726.5,-302C726.5,-302 571.5,-302 571.5,-302 565.5,-302 559.5,-296 559.5,-290 559.5,-290 559.5,-278 559.5,-278 559.5,-272 565.5,-266 571.5,-266 571.5,-266 726.5,-266 726.5,-266 732.5,-266 738.5,-272 738.5,-278 738.5,-278 738.5,-290 738.5,-290 738.5,-296 732.5,-302 726.5,-302"/>
-<text text-anchor="middle" x="649" y="-280.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Record failed login run</text>
-</g>
-
-<g id="edge9" class="edge">
-<title>E&#45;&gt;G</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M520.15,-359.28C548.54,-342.91 585.9,-321.37 613.08,-305.71"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="614.43,-307.84 619.41,-302.06 611.92,-303.47 614.43,-307.84"/>
-<text text-anchor="middle" x="587" y="-327" font-family="DejaVu Sans" font-size="10.00" fill="#334155">No</text>
-</g>
-
-<g id="edge8" class="edge">
-<title>F&#45;&gt;C</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" stroke-dasharray="5,2" d="M536,-307.04C595.07,-321.62 660.99,-340.17 669,-352 684.95,-375.55 682.51,-390.97 669,-416 621.59,-503.85 511.48,-547.68 429.96,-568.78"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="429.02,-566.42 422.66,-570.63 430.26,-571.31 429.02,-566.42"/>
-</g>
-
-<g id="node9" class="node">
-<title>I</title>
-<polygon fill="#fef3c7" stroke="#b45309" stroke-width="1.3" points="649,-226 452,-194 649,-162 846,-194 649,-226"/>
-<text text-anchor="middle" x="649" y="-190.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Reset threshold reached?</text>
-</g>
-
-<g id="edge10" class="edge">
-<title>G&#45;&gt;I</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M649,-265.61C649,-256.41 649,-244.72 649,-233.51"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="651.52,-233.44 649,-226.24 646.48,-233.44 651.52,-233.44"/>
-</g>
-
-<g id="node10" class="node">
-<title>J</title>
-<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M670.5,-117C670.5,-117 467.5,-117 467.5,-117 461.5,-117 455.5,-111 455.5,-105 455.5,-105 455.5,-83 455.5,-83 455.5,-77 461.5,-71 467.5,-71 467.5,-71 670.5,-71 670.5,-71 676.5,-71 682.5,-77 682.5,-83 682.5,-83 682.5,-105 682.5,-105 682.5,-111 676.5,-117 670.5,-117"/>
-<text text-anchor="middle" x="569" y="-97.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Clear CLI auth state; preserve</text>
-<text text-anchor="middle" x="569" y="-83.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">user settings</text>
-</g>
-
-<g id="edge11" class="edge">
-<title>I&#45;&gt;J</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M626.5,-165.44C615.68,-152.19 602.73,-136.32 591.86,-123.01"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="593.54,-121.07 587.03,-117.09 589.63,-124.26 593.54,-121.07"/>
-<text text-anchor="middle" x="617" y="-137" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Yes</text>
-</g>
-
-<g id="node11" class="node">
-<title>K</title>
-<path fill="#fee2e2" stroke="#b91c1c" stroke-width="1.3" d="M691.5,-36C691.5,-36 606.5,-36 606.5,-36 600.5,-36 594.5,-30 594.5,-24 594.5,-24 594.5,-12 594.5,-12 594.5,-6 600.5,0 606.5,0 606.5,0 691.5,0 691.5,0 697.5,0 703.5,-6 703.5,-12 703.5,-12 703.5,-24 703.5,-24 703.5,-30 697.5,-36 691.5,-36"/>
-<text text-anchor="middle" x="649" y="-14.6" font-family="DejaVu Sans" font-size="13.00" fill="#7f1d1d">Startup fails</text>
-</g>
-
-<g id="edge12" class="edge">
-<title>I&#45;&gt;K</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M670.2,-165.42C679.45,-151.67 689.26,-134.3 694,-117 699.4,-97.28 701.14,-90.16 694,-71 689.94,-60.09 682.44,-49.95 674.72,-41.57"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="676.19,-39.48 669.37,-36.07 672.58,-42.99 676.19,-39.48"/>
-<text text-anchor="middle" x="706" y="-91.5" font-family="DejaVu Sans" font-size="10.00" fill="#334155">No</text>
-</g>
-
-<g id="edge13" class="edge">
-<title>J&#45;&gt;K</title>
-<path fill="none" stroke="#64748b" stroke-width="1.25" d="M593,-70.8C603.18,-61.39 615,-50.45 625.16,-41.05"/>
-<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="627.04,-42.75 630.61,-36.01 623.61,-39.05 627.04,-42.75"/>
-</g>
-</g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="388" viewBox="0 0 760 388" role="img" aria-labelledby="title desc"><title id="title">OAuth retries</title><desc id="desc">Within the total budget, approve latest device code. Failures after code issuance clear pending CLI configuration; failures before code issuance retry without cleanup. Exhaustion counts one failed run.</desc><g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+<text x="20" y="30" font-size="23" font-weight="650" text-anchor="start" fill="#1f2328">Bounded OAuth retries</text>
+<text x="20" y="52" font-size="16" font-weight="400" text-anchor="start" fill="#57606a">900 s startup budget by default • individual attempts normally up to 180 s</text>
+<rect x="20" y="80" width="330" height="66" rx="11" fill="#ffffff" stroke="#d0d7de" stroke-width="1.4"/>
+<g transform="translate(36 100.0) scale(1.0833333333333333)" fill="none" stroke="#1f2328" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9a5 5 0 1 1-5-5 5 5 0 0 1 5 5Zm-1 4 8 8m-4-4 3-3"/></g>
+<text x="74" y="110.0" font-size="19" font-weight="600" text-anchor="start" fill="#1f2328">Device authorization</text>
+<text x="74" y="132.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Use the latest link</text>
+<path d="M350 113 L410 113" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M402.00 108.50 L410 113 L402.00 117.50" stroke="#176f40" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="410" y="80" width="330" height="66" rx="11" fill="#e9f6ee" stroke="#9bc9ab" stroke-width="1.4"/>
+<g transform="translate(426 100.0) scale(1.0833333333333333)" fill="none" stroke="#176f40" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></g>
+<text x="464" y="110.0" font-size="19" font-weight="600" text-anchor="start" fill="#176f40">Login succeeds</text>
+<text x="464" y="132.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Reapply managed CLI settings</text>
+<path d="M185 146 L185 172" stroke="#875a0b" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M189.50 164.00 L185 172 L180.50 164.00" stroke="#875a0b" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20" y="172" width="330" height="65" rx="11" fill="#fff6e1" stroke="#e1c27d" stroke-width="1.4"/>
+<g transform="translate(36 191.5) scale(1.0833333333333333)" fill="none" stroke="#875a0b" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3ZM12 9v5M12 17v1"/></g>
+<text x="74" y="201.5" font-size="19" font-weight="600" text-anchor="start" fill="#875a0b">Attempt fails</text>
+<text x="74" y="223.5" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Inspect device-code result</text>
+<path d="M350 204 L410 204" stroke="#875a0b" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M402.00 199.50 L410 204 L402.00 208.50" stroke="#875a0b" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="410" y="172" width="330" height="65" rx="11" fill="#fff6e1" stroke="#e1c27d" stroke-width="1.4"/>
+<g transform="translate(426 191.5) scale(1.0833333333333333)" fill="none" stroke="#875a0b" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 9a8 8 0 0 0-14-3L3 9m0-6v6h6M4 15a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></g>
+<text x="464" y="201.5" font-size="19" font-weight="600" text-anchor="start" fill="#875a0b">Retry within budget</text>
+<text x="464" y="223.5" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Clear config only if code issued</text>
+<path d="M185 237 L185 291" stroke="#b42335" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M189.50 283.00 L185 291 L180.50 283.00" stroke="#b42335" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="198" y="269" font-size="15" font-weight="500" text-anchor="start" fill="#b42335">If budget exhausted</text>
+<text x="575" y="264" font-size="15" font-weight="500" text-anchor="middle" fill="#875a0b">Return to device authorization</text>
+<rect x="20" y="291" width="720" height="66" rx="11" fill="#fff0f0" stroke="#edb0b7" stroke-width="1.4"/>
+<g transform="translate(36 311.0) scale(1.0833333333333333)" fill="none" stroke="#b42335" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10H7zM22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"/></g>
+<text x="74" y="321.0" font-size="19" font-weight="600" text-anchor="start" fill="#b42335">Startup fails</text>
+<text x="74" y="343.0" font-size="15" font-weight="400" text-anchor="start" fill="#57606a">Count one failed run; threshold reset preserves wrapper settings</text>
+</g></svg>
