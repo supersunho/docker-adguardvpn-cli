@@ -6,11 +6,13 @@ Run [AdGuard VPN CLI](https://github.com/AdguardTeam/AdGuardVPNCLI) in Docker wi
 
 ## Architecture
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/architecture.svg">
   <img alt="Architecture: separate Docker workloads use a TUN route or SOCKS5 listener in the VPN gateway. The optional firewall controls shared-namespace egress; the AdGuard CLI connects to the VPN server." src="docs/images/architecture.svg" width="760">
 </picture>
+</p>
 
 The gateway owns the VPN connection. TUN and SOCKS5 are alternative modes; the preventive firewall and Smart Reconnect are independent opt-ins. Workloads share the gateway's network namespace, not its trusted cgroup, when using preventive protection.
 
@@ -48,11 +50,13 @@ docker compose exec adguard-vpn-cli adguardvpn-cli status
 
 ### What happens after startup
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/startup-authentication-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/startup-authentication.svg">
   <img alt="Startup and device authorization" src="docs/images/startup-authentication.svg" width="760">
 </picture>
+</p>
 
 The published image runs as UID/GID `1001:1001`. `PUID` and `PGID` apply when building a custom image. The default Compose file uses `supersunho/adguardvpn-cli:latest`. Pin a published version for repeatable deployments. Images are available on Docker Hub (`supersunho/adguardvpn-cli`) and GHCR (`ghcr.io/supersunho/docker-adguardvpn-cli`) for `linux/amd64`, `linux/arm64`, and `linux/arm/v7`.
 
@@ -91,11 +95,13 @@ Approve a new device link whenever the CLI requests one, including after a resta
 <details>
 <summary>OAuth retry and reset behavior</summary>
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/oauth-retry-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/oauth-retry.svg">
   <img alt="OAuth retry and reset" src="docs/images/oauth-retry.svg" width="760">
 </picture>
+</p>
 
 `ADGUARD_AUTH_TIMEOUT` is the total login budget per startup (900 seconds by default). Attempts normally last up to 180 seconds or the remaining budget. The service may expire a device code earlier. After a failed attempt that issued a code, the wrapper clears the CLI configuration that holds it before retrying. It reapplies environment-managed CLI settings after login.
 
@@ -107,11 +113,13 @@ After `ADGUARD_AUTH_RESET_AFTER_FAILURES` failed login runs (default 3), the wra
 
 Set `ADGUARD_CONNECTION_TYPE` in `.env` to choose the gateway mode. For SOCKS, configure the application to use `socks5h://127.0.0.1:1080` from the shared namespace. A plain SOCKS deployment can omit `/dev/net/tun`. The preventive firewall and persistent identity still require `NET_ADMIN`.
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/connection-modes-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/connection-modes.svg">
   <img alt="TUN and SOCKS5 connection modes" src="docs/images/connection-modes.svg" width="760">
 </picture>
+</p>
 
 | | TUN (AUTO) | SOCKS5 |
 | --- | --- | --- |
@@ -154,11 +162,13 @@ services:
 
 The preventive firewall is an opt-in outbound policy for shared-network workloads. It separates gateway and workload cgroups, uses approved endpoint tuples and mode-specific paths, and denies unauthorized direct egress.
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/firewall-policy-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/firewall-policy.svg">
   <img alt="Preventive firewall policy" src="docs/images/firewall-policy.svg" width="760">
 </picture>
+</p>
 
 This is a conceptual policy view, not a literal chain or rule-order listing. The gateway cgroup and the host operator are trusted.
 
@@ -178,11 +188,13 @@ Start the gateway with `docker compose -f docker-compose.yml -f compose.firewall
 
 ### Workload admission and lifecycle
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/workload-lifecycle-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/workload-lifecycle.svg">
   <img alt="Workload admission and lifecycle" src="docs/images/workload-lifecycle.svg" width="760">
 </picture>
+</p>
 
 Admission checks local readiness, not the success of every upstream request. Keep independent workload auto-start disabled. The lifecycle above assumes the documented host-side procedure is followed.
 
@@ -199,11 +211,13 @@ Admission checks local readiness, not the success of every upstream request. Kee
 
 With preventive protection enabled, workload TCP/UDP DNS requests are redirected to local DNS listeners. The configured upstream path determines how requests leave the gateway.
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/dns-protection-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/dns-protection.svg">
   <img alt="DNS protection" src="docs/images/dns-protection.svg" width="760">
 </picture>
+</p>
 
 A listening local DNS service does not prove that the upstream responds. Test DNS from an admitted workload. DoH is optional; when it is unset, the configured TCP/UDP path must be reachable through the VPN.
 
@@ -211,11 +225,13 @@ A listening local DNS service does not prove that the upstream responds. Test DN
 
 The reactive kill switch monitors public IP and exits on exhausted probes or leaks beyond the configured tolerance. Disabling `ADGUARD_USE_KILL_SWITCH` selects the status supervisor. A firewall integrity failure still closes admission and terminates the gateway.
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/leak-protection-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/leak-protection.svg">
   <img alt="Reactive versus preventive protection: monitoring responds after a failure, while intact preventive rules deny unauthorized direct egress before detection." src="docs/images/leak-protection.svg" width="760">
 </picture>
+</p>
 
 The two mechanisms are complementary. The preventive policy must remain installed and valid; privileged removal can create an exposure window. The diagram is conceptual, not a measured timing guarantee.
 
@@ -226,11 +242,13 @@ The two mechanisms are complementary. The preventive policy must remain installe
 
 ### Recovery flow
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/smart-reconnect-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/smart-reconnect.svg">
   <img alt="Smart Reconnect and Failover" src="docs/images/smart-reconnect.svg" width="760">
 </picture>
+</p>
 
 Enable bounded recovery with `ADGUARD_AUTO_RECONNECT=true`. If preventive protection is enabled, quarantine precedes recovery; successful recovery restores policy and local DNS readiness. The default limit is 3 attempts, with a 5-second base backoff (see the [configuration reference](#configuration)). Leak and integrity failures do not trigger Smart Reconnect.
 
@@ -240,11 +258,13 @@ Set `ADGUARD_PERSISTENT_IDENTITY=true` to keep the effective MAC of the gateway'
 
 The feature requires `NET_ADMIN`, the image's sudo configuration, and a separate data mount per gateway. If applying or verifying the MAC fails, startup exits with code `78` before OAuth. The default Docker bridge setup is the verified target.
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/persistent-identity-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/persistent-identity.svg">
   <img alt="Persistent container identity" src="docs/images/persistent-identity.svg" width="760">
 </picture>
+</p>
 
 <details>
 <summary>Verify or rotate the saved MAC</summary>
@@ -415,5 +435,44 @@ For authenticated SOCKS, use a credential-aware client. For direct egress, DNS, 
 - **Gateway privileges.** The image grants `appuser` `NOPASSWD:ALL` for container setup and firewall administration. Keep applications in separate containers.
 - **Published ports.** Compose binds SOCKS5 (`1080`) and the internal API/DNS port (`6089`) to the host's loopback address. Keep `6089` private. Before exposing SOCKS, configure authentication and firewall restrictions.
 - **Image builds.** The Dockerfile verifies the installer against the upstream GitHub release asset digest and logs the installed binary's SHA-256. Keep `.dockerignore` in place to exclude local environment files from the build context.
+
+<details>
+<summary>Maintaining the README diagrams</summary>
+
+### Design and source
+
+The ten hand-positioned diagrams are the approved card-based design. Give each diagram one concept and explain detailed branches, exceptions, and procedures in the prose. Get approval before switching to Mermaid, Graphviz, or another automatic layout system.
+
+[`render.py`](docs/diagrams/render.py) is the single design source. `PALETTES` defines both themes, `ICONS` contains shared linear icon paths, and `SVG` provides drawing helpers. Keep the 760-unit viewBox width and use the same height in both themes. Use green for normal or allowed paths, red for blocks or failures, amber for waiting or recovery, and neutral tones for ordinary components. Convey meaning through labels or icons as well as color.
+
+Reuse `card()` for 11-unit corners, 19-unit titles, and 15-unit subtitles. Reuse `panel()` for 15-unit corners and group labels. Use the system sans-serif stack, consistent spacing, and short straight or orthogonal `path()` connectors. Use arrowheads for directions and reserve dashed lines for paths that need to be distinguished.
+
+| Diagram | Function |
+| --- | --- |
+| Architecture | `architecture()` |
+| TUN and SOCKS5 | `modes()` |
+| Startup and authorization | `startup()` |
+| OAuth retry | `oauth()` |
+| Preventive firewall | `firewall()` |
+| Workload lifecycle | `lifecycle()` |
+| DNS protection | `dns()` |
+| Leak protection | `leak()` |
+| Smart Reconnect | `reconnect()` |
+| Persistent identity | `identity()` |
+
+### Updating the README and diagrams
+
+1. When product code, environment defaults, user settings, networking, security, authentication, reconnect, or platform support changes, check the README claims against the implementation and test or release evidence. Update only the affected prose and diagrams. Keep optional settings, prerequisites, and verified platform scope explicit.
+2. Edit the relevant function in `render.py`. For a new diagram, add a function that returns an `SVG`, give it a title and description, and register a unique slug in `DIAGRAMS`. Regenerate the files in `docs/images/` from the source.
+3. For a new README illustration, use the Architecture block as the template. Use a center-aligned paragraph around the `picture` element, a dark source ending in `-dark.svg` first, a light source ending in `.svg` second, and the light image as a fallback. Keep paths relative to the repository, use descriptive alternative text, and set the fallback width to 760.
+
+```bash
+python3 docs/diagrams/render.py
+python3 docs/diagrams/validate.py
+```
+
+Include the source and both generated themes in the same change. Preview changed diagrams in GitHub light and dark modes at normal and narrow widths. Check for clipping, overlap, and poor contrast, then verify arrows, labels, and boundaries against actual behavior. The validator checks structure, links, and reproducibility. Review visual quality separately.
+
+</details>
 
 [Report a bug](https://github.com/supersunho/docker-adguardvpn-cli/issues/new?labels=bug&template=bug-report---.md) · [Request a feature](https://github.com/supersunho/docker-adguardvpn-cli/issues/new?labels=enhancement&template=feature-request---.md)
