@@ -1,76 +1,31 @@
-<a id="readme-top"></a>
+# Docker AdGuard VPN CLI
 
-[![Forks][forks-shield]][forks-url]
-[![Stargazers][stars-shield]][stars-url]
+Run [AdGuard VPN CLI](https://github.com/AdguardTeam/AdGuardVPNCLI) in Docker with browser-based device authorization. Use TUN to route containers through the gateway, or SOCKS5 for applications that can select a proxy. The reactive kill switch is enabled by default. The preventive firewall and automatic reconnect are optional.
 
-<div align="center">
-
-<h3 align="center">Docker-AdguardVPN-CLI</h3>
-
-  <p align="center">
-    <a href="https://github.com/AdguardTeam/AdGuardVPNCLI">AdGuard VPN CLI</a> within a Docker container
-    <br />
-    <!-- <a href="https://github.com/github_username/repo_name">View Demo</a>
-    &middot; -->
-    <a href="https://github.com/supersunho/docker-adguardvpn-cli/issues/new?labels=bug&template=bug-report---.md">Report Bug</a>
-    &middot;
-    <a href="https://github.com/supersunho/docker-adguardvpn-cli/issues/new?labels=enhancement&template=feature-request---.md">Request Feature</a>
-  </p>
-</div>
-
-
-## About The Project
-
-Docker image for AdGuard VPN CLI with device-code OAuth, TUN and SOCKS5 modes, a reactive kill switch, and optional preventive firewall and automatic reconnect. Designed for:
-
-- **Containerized VPN routing**: Route shared-namespace containers (e.g., qBittorrent) through the TUN tunnel, or configure SOCKS-aware applications to use the SOCKS5 listener explicitly.
-- **Headless VPN operations** — Complete device-code OAuth in a browser when the CLI requests it, including after a restart if the session cannot be reused.
-- **Leak protection** — Use the reactive kill switch to monitor VPN egress. Enable the preventive firewall to enforce an outbound policy for workloads in the shared network namespace.
-- **Recovery** — Enable Smart Reconnect for bounded recovery from a detected VPN service disconnect. Compose restart policy can restart an exited gateway independently.
-
-
-<!-- ARCHITECTURE -->
+[Quick start](#getting-started) · [Connection modes](#how-to-use) · [Firewall](#preventive-firewall) · [Reconnect](#kill-switch-and-smart-reconnect) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Release status](#uat-and-platform-status)
 
 ## Architecture
 
-`docker-entrypoint.sh` starts as PID 1, then runs either the reactive kill switch or the status supervisor. The preventive firewall and Smart Reconnect are independent opt-ins.
+![Architecture: separate Docker workloads use a TUN route or SOCKS5 listener in the VPN gateway. The optional firewall controls shared-namespace egress; the AdGuard CLI connects to the VPN server.](docs/images/architecture.svg)
 
-```text
-docker-entrypoint.sh (PID 1)
-    ├── config_bootstrap()              Load, normalize, and validate env vars
-    ├── data + optional identity setup  Before network, OAuth, or VPN side effects
-    ├── preventive firewall enabled   Install bootstrap quarantine and close admission
-    ├── pre-VPN IP baseline (kill switch enabled)
-    │   ├── TUN: get_public_ip()        DNS + HTTP discovery
-    │   └── SOCKS: get_public_ip_direct() HTTP discovery without the proxy
-    ├── init.sh                         OAuth → CLI config → VPN connect
-    ├── preventive firewall enabled   Refresh endpoints → start DNS listeners → publish readiness
-    ├── runtime monitor                Kill switch or status supervisor, with firewall integrity checks
-    └── transient service disconnect  Exit, or attempt Smart Reconnect if enabled
-        └── firewall enabled           Close admission → quarantine → reconnect → refresh policy and DNS → restore readiness
-```
+The gateway owns the VPN connection. TUN and SOCKS5 are alternative modes; the preventive firewall and Smart Reconnect are independent opt-ins. Workloads share the gateway's network namespace, not its trusted cgroup, when using preventive protection.
 
-Key data flows:
+### Key features
 
-- **Auth** — [Authentication Setup](#authentication-setup) covers browser approval, retries, and the settings preserved during auth reset.
-- **Kill switch**: When enabled, records the real IP before VPN startup, waits for the tunnel, then checks the current IP over HTTP. The default interval is 8 seconds, the SOCKS interval can be overridden separately, and STANDBY/LEAK_WARNING checks use a faster interval.
-- **SOCKS mode**: `adguardvpn-cli` exposes a SOCKS5 listener (port 1080 by default). The pre-VPN baseline uses direct HTTP; after connection, kill-switch checks and the SOCKS healthcheck probe egress through the listener.
-- **TUN mode**: `adguardvpn-cli` creates a TUN interface and needs `NET_ADMIN` plus `/dev/net/tun`. Routing behavior is controlled by `ADGUARD_TUN_ROUTING_MODE`.
-
-### Kill switch and Smart Reconnect
-
-| Runtime setting | Detected VPN service disconnect |
-| --- | --- |
-| `ADGUARD_AUTO_RECONNECT=false` (default) | The kill switch or status supervisor exits on detected service loss. Docker may restart the gateway according to its restart policy. |
-| `ADGUARD_AUTO_RECONNECT=true` | The active monitor attempts bounded recovery in the same container. It tries the configured location first and can use the CLI's `--fastest` selector on later attempts. The container exits if recovery fails. With the preventive firewall enabled, policy and DNS must be restored before admission reopens. |
-
-`ADGUARD_USE_KILL_SWITCH` controls reactive IP and leak monitoring. Disabling it selects the status supervisor. IP detection failures that exhaust their retries and firewall integrity failures terminate the gateway. Detected leaks follow the configured tolerance and warning policy. Smart Reconnect handles transient service loss and leaves these failure policies in effect.
-
-<!-- GETTING STARTED -->
+| Capability | What it does | Default |
+| --- | --- | --- |
+| TUN / SOCKS5 | Transparent routing in TUN AUTO mode, or an explicit application proxy | TUN |
+| Reactive kill switch | Monitors public IP and responds to detected failures | On |
+| Preventive firewall | Enforces an outbound policy for shared-network workloads | Off |
+| DNS protection | Redirects workload DNS through the local DNS service; optional DoH | Firewall opt-in; DoH unset |
+| Smart Reconnect | Bounded recovery from service disconnects, with a possible fastest-location fallback | Off |
+| Persistent identity | Reapplies the saved effective MAC across recreates | Off |
 
 ## Getting Started
 
-The repository's default `docker-compose.yml` uses a bind mount from `./data` on the host to `/home/appuser/.local/share/adguardvpn-cli` in the container. Because the published image runs as UID/GID `1001:1001`, prepare that host directory before the first start:
+Install Docker Engine and Compose v2. The default configuration uses TUN, so the host must provide `/dev/net/tun` and the gateway needs `NET_ADMIN`.
+
+From the repository directory, prepare the data mount and start the gateway:
 
 ```bash
 mkdir -p data
@@ -78,40 +33,34 @@ sudo chown -R 1001:1001 data
 cp .env.example .env
 docker compose config --quiet
 docker compose up -d
+docker compose logs -f adguard-vpn-cli
 ```
 
-> [!IMPORTANT]
-> The published Docker image uses a fixed UID/GID of `1001:1001` for the `appuser`. Changing `PUID` and `PGID` in `.env` does **not** remap the runtime user. These are build-time arguments only — use them only when building a custom image. If the `data` directory is not writable, the container will exit immediately with a `chown` hint.
+Open the latest device authorization link from the logs in your browser. After approval, press `Ctrl+C` to leave the log view and confirm the CLI reports `Connected` in the default TUN mode:
 
-The repository Compose file uses `supersunho/adguardvpn-cli:latest`. For reproducible deployments, pin the `image` to a published version tag (for example, `2.1.0-beta.3`). Pre-release builds use their version tag and do not move `latest`.
+```bash
+docker compose exec adguard-vpn-cli adguardvpn-cli status
+```
 
-Published releases include multi-architecture manifests for Linux `amd64`, `arm64`, and `arm/v7`:
+### What happens after startup
 
-- Docker Hub: `supersunho/adguardvpn-cli:<tag>`
-- GitHub Container Registry: `ghcr.io/supersunho/docker-adguardvpn-cli:<tag>`
+![Startup and device authorization](docs/images/startup-authentication.svg)
 
-### UAT and platform status
-
-**Production release is on hold.** Pre-release `v2.1.1-beta.1` was built from `bc09ae49ee` with AdGuard VPN CLI `v1.8.3`. Follow the [User Acceptance Guide](USER-ACCEPTANCE-GUIDE.md) to test a candidate image for your platform.
-
-| Platform | Build | Runtime evidence |
-| --- | --- | --- |
-| `linux/arm64` | Passed | CLI and nftables smoke checks passed on ARM64. Pre-auth admission returned `70`. |
-| `linux/amd64` | Passed | CLI and nftables smoke checks passed under Docker Desktop emulation. Pre-auth admission returned `70`. |
-| `linux/arm/v7` | Passed | The published image digest `sha256:8121a2e43ec944198f5e75fb37a3c63172c7eceddba14d2b4a700673bbc0c0b0` passed live TUN IPv4 tests in Docker on an ARM64 host with AArch32 execution and in a 32-bit ARM QEMU guest using TAP. Both allowed workload admission, carried HTTPS through `tun0`, resolved DNS over UDP and TCP, and blocked direct workload HTTPS on `eth0`. |
-
-Testing on physical ARMv7 hardware is pending. The ARMv7 live tests above cover the published TUN IPv4 path. Restart or recreate may require browser device authorization. Pre-auth admission returns `70`.
+The published image runs as UID/GID `1001:1001`. `PUID` and `PGID` apply when building a custom image. The default Compose file uses `supersunho/adguardvpn-cli:latest`. Pin a published version for repeatable deployments. Images are available on Docker Hub (`supersunho/adguardvpn-cli`) and GHCR (`ghcr.io/supersunho/docker-adguardvpn-cli`) for `linux/amd64`, `linux/arm64`, and `linux/arm/v7`.
 
 ### Persistence Options
 
-Authentication state, IP detection state, and the optional persistent identity are all stored at `/home/appuser/.local/share/adguardvpn-cli` inside the container. Choose one persistence method and keep it mounted across container recreation:
+Keep the same storage across restarts and recreates. It holds authentication state, IP detection state, and, when enabled, persistent identity.
 
-| Method | Compose mapping | Host setup | Best for |
-| --- | --- | --- | --- |
-| Bind mount (repository default) | `./data:/home/appuser/.local/share/adguardvpn-cli` | Create `./data` and set ownership to `1001:1001` | Direct host access, backup, and inspection |
-| Docker named volume | `adguard-auth:/home/appuser/.local/share/adguardvpn-cli` | No host directory or manual `chown` normally required | Docker-managed storage and a shorter initial setup |
+| Storage | Setup |
+| --- | --- |
+| `./data` bind mount (default) | Follow the ownership step in [Getting Started](#getting-started). |
+| Named Docker volume | Use the override below. Docker normally initializes the volume with the image's ownership. |
 
-To use a named volume instead of the default bind mount, replace the service's `volumes` entry and declare the volume at the end of the Compose file:
+<details>
+<summary>Named-volume Compose configuration</summary>
+
+Replace the gateway's `volumes` entry and declare the named volume at the top level.
 
 ```yaml
 services:
@@ -123,122 +72,185 @@ volumes:
     adguard-auth:
 ```
 
-With this alternative, the first-start commands are simply:
+Run the quick start from `cp .env.example .env`. `docker compose down -v` deletes the named volume and its authentication state.
 
-```bash
-cp .env.example .env
-docker compose config --quiet
-docker compose up -d
-```
-
-> [!NOTE]
-> `docker compose down -v` deletes named volumes declared by the Compose project. It does not delete the host files in a bind-mounted `./data` directory.
+</details>
 
 ### Authentication Setup
 
-> [!IMPORTANT]
-> AdGuard VPN CLI uses web-based authentication (OAuth device code flow). You need to perform an initial authentication via browser before the VPN can connect.
+Approve a new device link whenever the CLI requests one, including after a restart or recreate. Always use the newest link in `docker compose logs adguard-vpn-cli`.
 
-1. **First-time Setup**:
-    - Start the main container: `docker compose up -d`
-    - Check the logs to find the authentication link: `docker logs adguard-vpn-cli`
-    - The log will display a message like:
-        ```
-        OPEN THIS LINK IN YOUR BROWSER:
-            https://auth.adguard.io/device_code?user_code=XXXX-XXXX
-            Enter the code above to authenticate: XXXX-XXXX
-        ```
-    - Open the link in your browser and complete authentication
-    - Wait a moment for the process to continue automatically
-    - **Note**: If Two-Factor Authentication (2FA) is enabled on your account, you may experience issues with this login process.
+<details>
+<summary>OAuth retry and reset behavior</summary>
 
-2. **Persist Authentication**: Keep either the default bind mount or the named-volume alternative from [Persistence Options](#persistence-options). Do not switch or remove the mounted storage unless you intend to authenticate again.
+![OAuth retry and reset](docs/images/oauth-retry.svg)
 
-3. **Subsequent Starts**: Keep the same mounted storage when restarting or recreating the container. If the CLI prints a new device authorization link, complete that browser flow before starting dependent workloads.
+`ADGUARD_AUTH_TIMEOUT` is the total login budget per startup (900 seconds by default). Attempts normally last up to 180 seconds or the remaining budget. The service may expire a device code earlier. After a failed attempt that issued a code, the wrapper clears the CLI configuration that holds it before retrying. It reapplies environment-managed CLI settings after login.
 
-`ADGUARD_AUTH_TIMEOUT` sets the total OAuth retry budget for one startup, defaulting to 900 seconds. Individual attempts have a shorter wrapper window, normally up to 180 seconds or the remaining budget, and the CLI or service may expire a device code earlier. Use the newest link in the logs. When a failed attempt issued a code, the wrapper clears the CLI configuration file that holds it before retrying. An attempt that failed before issuing a code retries without that cleanup. After login the wrapper reapplies CLI settings managed through its environment variables.
+After `ADGUARD_AUTH_RESET_AFTER_FAILURES` failed login runs (default 3), the wrapper clears CLI authentication state and the failure counter. The data directory, firewall settings, IP detection settings, and enabled persistent identity are preserved.
 
-Each failed login run counts once toward `ADGUARD_AUTH_RESET_AFTER_FAILURES` (default 3). At that threshold the wrapper clears CLI authentication state and its failure counter. It preserves the mounted data directory, firewall settings such as `firewall-dns.upstream` and `firewall-lan.allow`, IP detection settings, and the identity file when persistent identity is enabled.
-
-<!-- USAGE EXAMPLES -->
+</details>
 
 ## How to use
 
-The following is an optional qBittorrent sidecar example. The repository's default Compose file starts only `adguard-vpn-cli`; add the sidecar and its shared-namespace port mappings only when you need them.
+Set `ADGUARD_CONNECTION_TYPE` in `.env` to choose the gateway mode. For SOCKS, configure the application to use `socks5h://127.0.0.1:1080` from the shared namespace. A plain SOCKS deployment can omit `/dev/net/tun`. The preventive firewall and persistent identity still require `NET_ADMIN`.
 
-This qBittorrent example uses the default deployment. For the preventive firewall, follow the separate workload requirements and admission procedure below.
+![TUN and SOCKS5 connection modes](docs/images/connection-modes.svg)
 
-AdguardVPN-CLI + qBittorrent
+| | TUN (AUTO) | SOCKS5 |
+| --- | --- | --- |
+| Application proxy setting | Not required for transparent routing | Explicit proxy required |
+| TUN device | Required | Not required for plain SOCKS |
+| Traffic selection | Namespace routing | Proxy-aware application traffic |
 
-```yml
+> [!NOTE]
+> Sharing a network namespace does not force applications through SOCKS. Enable preventive protection separately to deny unauthorized direct egress.
+
+<details>
+<summary>Example: qBittorrent sidecar with TUN</summary>
+
+Save this as `compose.sidecar.yml` and run `docker compose -f docker-compose.yml -f compose.sidecar.yml up -d`. It adds qBittorrent to the default TUN setup. Open its Web UI at `http://127.0.0.1:8080`. For a protected workload, use the [preventive firewall admission procedure](#preventive-firewall).
+
+```yaml
 services:
     adguard-vpn-cli:
-        image: supersunho/adguardvpn-cli:latest
-        restart: unless-stopped
-        container_name: adguard-vpn-cli
-        env_file: .env
-        volumes:
-            - ./data:/home/appuser/.local/share/adguardvpn-cli
-        healthcheck:
-            test: ["CMD", "/opt/adguardvpn_cli/scripts/healthcheck.sh"]
-            interval: 1m
-            timeout: 15s
-            retries: 5
-            start_period: 5m
-        cap_add:
-            - NET_ADMIN
-        devices:
-            - /dev/net/tun
         ports:
-            - "127.0.0.1:1080:1080"
-            - "127.0.0.1:6089:6089"
-            - "6881:6881"
-            - "6881:6881/udp"
-        deploy:
-            resources:
-                limits:
-                    memory: 512M
-                    cpus: "1.0"
+            - "127.0.0.1:8080:8080"
     qbittorrent:
         image: linuxserver/qbittorrent:latest
-        container_name: qbittorrent
-        environment:
-            - PUID=0
-            - PGID=0
-            - TZ=Asia/Seoul
         volumes:
             - ./config:/config
             - ./downloads:/downloads
-        devices:
-            - /dev/fuse:/dev/fuse:rwm
-        cap_add:
-            - SYS_ADMIN
-        depends_on:
-            - adguard-vpn-cli
         network_mode: service:adguard-vpn-cli
 ```
 
-This example follows the repository default and uses the `./data` bind mount. Complete the [Getting Started](#getting-started) directory setup first. If you prefer Docker-managed storage, use the named-volume mapping described in [Persistence Options](#persistence-options) instead.
-
-> A sidecar with `network_mode: service:adguard-vpn-cli` automatically shares the VPN container's network namespace, including its effective MAC. This is a Docker networking guarantee, not an identity-feature contract — see [Verified scope](#verified-scope) below.
-
-In SOCKS mode, sharing the network namespace does not force application traffic through the proxy. Configure qBittorrent (or another client) to use the listener at `127.0.0.1:1080`; TUN mode is the transparent-routing option.
+</details>
 
 ### Healthcheck behavior
 
-Compose runs `/opt/adguardvpn_cli/scripts/healthcheck.sh` every minute, with a five-minute startup period. The check is mode-aware:
+| Gateway mode | Compose healthcheck |
+| --- | --- |
+| TUN | CLI reports `Connected`. |
+| SOCKS | The configured listener is open and a public-IP request succeeds through it. |
+| Preventive firewall enabled | Firewall readiness and local DNS listeners pass. Check actual egress and DNS replies from an admitted workload. |
 
-- **TUN, preventive firewall off** — `adguardvpn-cli status` must report `Connected`.
-- **SOCKS, preventive firewall off** — The configured TCP listener must be present and a public-IP request must succeed through the proxy.
-- **Preventive firewall on** — The healthcheck verifies live firewall readiness and the local DNS listeners. Check actual VPN egress and DNS replies separately from the workload.
+## Preventive firewall
 
-The runtime monitor handles service disconnects, IP detection failures, and firewall integrity failures independently of the Compose healthcheck. See [Kill switch and Smart Reconnect](#kill-switch-and-smart-reconnect) for the resulting behavior.
+The preventive firewall is an opt-in outbound policy for shared-network workloads. It separates gateway and workload cgroups, uses approved endpoint tuples and mode-specific paths, and denies unauthorized direct egress.
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
+![Preventive firewall policy](docs/images/firewall-policy.svg)
 
-## Prerequisites
+This is a conceptual policy view, not a literal chain or rule-order listing. The gateway cgroup and the host operator are trusted.
 
-Use Docker Engine with the Compose v2 plugin. TUN mode requires `/dev/net/tun` and `NET_ADMIN`. SOCKS mode can omit the TUN device. Enabling the preventive firewall or persistent identity still requires `NET_ADMIN`.
+The preventive firewall is off by default. To enable it, set `ADGUARD_PREVENTIVE_FIREWALL=true` in `.env` and save this Compose override as `compose.firewall.yml`:
+
+```yaml
+services:
+    adguard-vpn-cli:
+        cgroup: host
+```
+
+Start the gateway with `docker compose -f docker-compose.yml -f compose.firewall.yml up -d`. With `docker run`, use `--cgroupns host`. The Linux Docker host needs cgroup v2 and nftables `socket cgroupv2` support. The gateway needs `NET_ADMIN`, and TUN also needs `/dev/net/tun`.
+
+1. Create the workload stopped, in a separate Docker cgroup with `--network container:adguard-vpn-cli` and `--restart=no`. Keep `NET_ADMIN`, `SYS_ADMIN`, privileged mode, and the Docker socket disabled for the workload.
+2. Admit it from the host with `bash scripts/admit-workload.sh adguard-vpn-cli <workload>` after the gateway is ready. Verify VPN egress and DNS from the workload using the [User Acceptance Guide](USER-ACCEPTANCE-GUIDE.md).
+3. Stop workloads before restarting the gateway and repeat admission after readiness. After a gateway recreate, recreate workloads with its new namespace reference.
+
+### Workload admission and lifecycle
+
+![Workload admission and lifecycle](docs/images/workload-lifecycle.svg)
+
+Admission checks local readiness, not the success of every upstream request. Keep independent workload auto-start disabled. The lifecycle above assumes the documented host-side procedure is followed.
+
+<details>
+<summary>DNS, LAN access, and trust boundary</summary>
+
+- Optional DoH example: `ADGUARD_FIREWALL_DOH=https://cloudflare-dns.com/dns-query#1.1.1.1`. The bootstrap IP is required. With DoH unset, the firewall uses TCP/UDP DNS. If custom DNS is off and Docker's embedded resolver is the only resolver, provide a VPN-reachable resolver in `data/firewall-dns.upstream` or configure DoH.
+- SOCKS firewall mode requires a loopback listener. For LAN access, list approved RFC1918 or ULA CIDRs in `data/firewall-lan.allow`, one per line.
+- The host and Docker daemon must be trusted. Workloads must run outside the gateway cgroup. Privileged removal of the firewall can leave a packet window before integrity monitoring detects it and closes admission.
+
+</details>
+
+### DNS protection
+
+With preventive protection enabled, workload TCP/UDP DNS requests are redirected to local DNS listeners. The configured upstream path determines how requests leave the gateway.
+
+![DNS protection](docs/images/dns-protection.svg)
+
+A listening local DNS service does not prove that the upstream responds. Test DNS from an admitted workload. DoH is optional; when it is unset, the configured TCP/UDP path must be reachable through the VPN.
+
+## Kill switch and Smart Reconnect
+
+The reactive kill switch monitors public IP and exits on exhausted probes or leaks beyond the configured tolerance. Disabling `ADGUARD_USE_KILL_SWITCH` selects the status supervisor. A firewall integrity failure still closes admission and terminates the gateway.
+
+![Reactive versus preventive protection: monitoring responds after a failure, while intact preventive rules deny unauthorized direct egress before detection.](docs/images/leak-protection.svg)
+
+The two mechanisms are complementary. The preventive policy must remain installed and valid; privileged removal can create an exposure window. The diagram is conceptual, not a measured timing guarantee.
+
+| `ADGUARD_AUTO_RECONNECT` | Detected VPN service disconnect |
+| --- | --- |
+| `false` (default) | The gateway exits. Docker may restart it according to the Compose policy. |
+| `true` | The monitor retries the configured location and may use `--fastest` on later attempts. The gateway exits when the budget runs out. With the preventive firewall, reconnect must restore policy and DNS before workloads are admitted. |
+
+### Recovery flow
+
+![Smart Reconnect and Failover](docs/images/smart-reconnect.svg)
+
+Enable bounded recovery with `ADGUARD_AUTO_RECONNECT=true`. The default limit is 3 attempts, with a 5-second base backoff (see the [configuration reference](#configuration)). Leak and integrity failures do not trigger Smart Reconnect.
+
+## Persistent Container Identity
+
+Set `ADGUARD_PERSISTENT_IDENTITY=true` to keep the effective MAC of the gateway's primary interface across recreates. The wrapper stores it in `identity/mac` in the gateway's data mount and preserves it on auth reset. Upstream device authorization can still be requested.
+
+The feature requires `NET_ADMIN`, the image's sudo configuration, and a separate data mount per gateway. If applying or verifying the MAC fails, startup exits with code `78` before OAuth. The default Docker bridge setup is the verified target.
+
+![Persistent container identity](docs/images/persistent-identity.svg)
+
+<details>
+<summary>Verify or rotate the saved MAC</summary>
+
+### Verified scope
+
+Inside the gateway, compare the saved MAC with `ip link`. Docker's endpoint metadata in `docker inspect` can differ.
+
+```bash
+cat /home/appuser/.local/share/adguardvpn-cli/identity/mac
+ip -br link show eth0   # link/ether should match the file
+```
+
+### Manual rotation
+
+To deliberately rotate the in-namespace effective MAC (this may cause the upstream AdGuard server to require re-authentication), stop the service and remove the identity file from the persistence method you selected.
+
+For the default `./data` bind mount:
+
+```bash
+docker compose stop adguard-vpn-cli
+rm -f ./data/identity/mac
+docker compose up -d
+```
+
+For the named-volume alternative:
+
+```bash
+docker compose stop adguard-vpn-cli
+docker compose run --rm --no-deps --entrypoint rm adguard-vpn-cli \
+    -f /home/appuser/.local/share/adguardvpn-cli/identity/mac
+docker compose up -d
+```
+
+### Requirements and limits
+
+- **Not supported** in `network_mode: host`, macvlan, Docker Desktop (without privileged Linux VM), or rootless Docker. The default `docker-compose.yml` is the only verified target.
+
+</details>
+
+## Configuration
+
+Start with [`.env.example`](.env.example). Most deployments only need a mode and [server location](#location). See [Preventive firewall](#preventive-firewall) for the settings needed to admit shared-network workloads.
+
+<details>
+<summary>Full environment variable reference</summary>
 
 | Variable | Description | Default | Allowed values |
 | --- | --- | --- | --- |
@@ -295,246 +307,41 @@ Use Docker Engine with the Compose v2 plugin. TUN mode requires `/dev/net/tun` a
 | `PUID` | User ID for the container's app user (default avoids conflict with Ubuntu 24.04 built-in `ubuntu` user at 1000) | `1001` | Positive integer (build arg) |
 | `PGID` | Group ID for the container's app user | `1001` | Positive integer (build arg) |
 
-> [!IMPORTANT]
->
-> - **SOCKS bind safety**: For non-localhost `ADGUARD_SOCKS5_HOST`, set `ADGUARD_SOCKS5_USERNAME` and `ADGUARD_SOCKS5_PASSWORD` to protect the proxy. `0.0.0.0` listens on all container interfaces — it is a bind address, not a destination. Change the host-side port publishing only when remote access is required, and configure authentication plus firewall rules first.
-> - **Deprecated auth variables**: `ADGUARD_USERNAME` and `ADGUARD_PASSWORD` are no longer used for authentication since version 1.5.10. Use the web-based OAuth device code flow instead.
-> - **`ADGUARD_USE_KILL_SWITCH_CHECK_INTERVAL`**: A very short check interval is not recommended.
-> - **`ADGUARD_USE_KILL_SWITCH_SOCKS_CHECK_INTERVAL`**: Leave it unset or empty to inherit the global interval. A non-empty invalid value fails configuration validation at startup.
-> - **`ADGUARD_MAX_WAIT_TIME`**: This value limits the wait for the AdGuard VPN log file after connection and, when the kill switch is enabled, tunnel activation.
-> - **`ADGUARD_VPN_STARTUP_GRACE_SECONDS`**: Default 30. Set to `0` to restore the legacy immediate-check semantics. Bounded to 0-600.
+</details>
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-## Preventive firewall
-
-The preventive firewall is off by default. To enable it, set `ADGUARD_PREVENTIVE_FIREWALL=true` in `.env` and save this Compose override as `compose.firewall.yml`:
-
-```yaml
-services:
-    adguard-vpn-cli:
-        cgroup: host
-```
-
-Start the gateway with `docker compose -f docker-compose.yml -f compose.firewall.yml up -d`. With `docker run`, use `--cgroupns host`. The Linux Docker host needs cgroup v2 and a kernel that accepts the nftables `socket cgroupv2` expression. The gateway needs `NET_ADMIN`. TUN also needs `/dev/net/tun`. The image's `appuser` invokes root nftables operations through the bundled sudo configuration.
-
-Keep workloads in separate sibling cgroups that share the gateway's network namespace. The policy trusts the gateway cgroup and approved endpoint tuples. It prefers sockets attributed to the AdGuard CLI and falls back to sockets in the exact gateway cgroup, so keep application processes outside that cgroup. Private cgroup namespaces that expose only `/`, host networking, workloads with network administration privileges, and deployments that bypass host admission are outside the supported contract. The host operator and Docker daemon must be trusted.
-
-Create each workload stopped with `--network container:adguard-vpn-cli`, `--restart=no`, and without `NET_ADMIN` or privileged mode. Start it from the Docker host with `bash scripts/admit-workload.sh adguard-vpn-cli <workload>`. Stop workloads before restarting the gateway, wait for its readiness, then run admission again. A restart may require browser device authorization. When recreating the gateway, recreate each stopped workload with the replacement gateway's network namespace and admit it after readiness. Keep independent workload restart and orchestration auto-start disabled. The integrity monitor detects a missing or changed ruleset and invalidates readiness. A privileged deletion can leave a packet window before detection or recovery.
-
-SOCKS firewall mode requires a loopback listener and uses the configured port. To allow direct LAN access, list approved RFC1918 or ULA CIDRs in `data/firewall-lan.allow`, one per line. An absent file grants no LAN exception.
-
-Set `ADGUARD_FIREWALL_DOH='https://cloudflare-dns.com/dns-query#1.1.1.1'` to use DNS-over-HTTPS for the preventive firewall proxy. The IP is required to reach the resolver without a DNS lookup. TUN binds HTTPS to the tunnel, and SOCKS uses the local SOCKS5 proxy. An empty setting selects TCP/UDP DNS. With custom DNS disabled and Docker embedded DNS as the only resolver, provide a VPN-reachable resolver in `data/firewall-dns.upstream` or configure DoH. Admission checks live local DNS listeners and firewall state. Verify a successful DNS answer from an admitted workload before treating DNS-dependent service as ready.
-
-The CLI supports routing modes `AUTO`, `SCRIPT`, and `NONE`. Choose the mode appropriate to your route management when migrating older settings. The wrapper reports unsupported values before connecting.
+For remote SOCKS access, configure proxy credentials and host firewall rules before changing the localhost binding. `0.0.0.0` is a bind address. Use the OAuth browser flow for authentication.
 
 ## Location
 
-Please check the location and add the city, country or ISO code to `ADGUARD_CONNECTION_LOCATION`
-
-| ISO | Country        | City           |
-| :-- | :------------- | :------------- |
-| AE  | UAE            | Dubai          |
-| AR  | Argentina      | Buenos Aires   |
-| AT  | Austria        | Vienna         |
-| AU  | Australia      | Sydney         |
-| BE  | Belgium        | Brussels       |
-| BG  | Bulgaria       | Sofia          |
-| BR  | Brazil         | São Paulo      |
-| CA  | Canada         | Vancouver      |
-| CA  | Canada         | Montreal       |
-| CA  | Canada         | Toronto        |
-| CH  | Switzerland    | Zurich         |
-| CL  | Chile          | Santiago       |
-| CN  | China          | Shanghai       |
-| CO  | Colombia       | Bogota         |
-| CY  | Cyprus         | Nicosia        |
-| CZ  | Czechia        | Prague         |
-| DE  | Germany        | Berlin         |
-| DE  | Germany        | Frankfurt      |
-| DK  | Denmark        | Copenhagen     |
-| EE  | Estonia        | Tallinn        |
-| EG  | Egypt          | Cairo          |
-| ES  | Spain          | Barcelona      |
-| ES  | Spain          | Madrid         |
-| FI  | Finland        | Helsinki       |
-| FR  | France         | Paris          |
-| FR  | France         | Marseille      |
-| GB  | United Kingdom | Manchester     |
-| GB  | United Kingdom | London         |
-| GR  | Greece         | Athens         |
-| HK  | Hong Kong      | Hong Kong      |
-| HR  | Croatia        | Zagreb         |
-| HU  | Hungary        | Budapest       |
-| ID  | Indonesia      | Jakarta        |
-| IE  | Ireland        | Dublin         |
-| IL  | Israel         | Tel Aviv       |
-| IN  | India          | Mumbai         |
-| IR  | Iran           | Tehran         |
-| IS  | Iceland        | Reykjavik      |
-| IT  | Italy          | Rome           |
-| IT  | Italy          | Milan          |
-| IT  | Italy          | Palermo        |
-| JP  | Japan          | Tokyo          |
-| KH  | Cambodia       | Phnom Penh     |
-| KR  | South Korea    | Seoul          |
-| KZ  | Kazakhstan     | Astana         |
-| LT  | Lithuania      | Vilnius        |
-| LU  | Luxembourg     | Luxembourg     |
-| LV  | Latvia         | Riga           |
-| MD  | Moldova        | Chișinău       |
-| MX  | Mexico         | Mexico City    |
-| NG  | Nigeria        | Lagos          |
-| NL  | Netherlands    | Amsterdam      |
-| NO  | Norway         | Oslo           |
-| NP  | Nepal          | Kathmandu      |
-| NZ  | New Zealand    | Auckland       |
-| PE  | Peru           | Lima           |
-| PH  | Philippines    | Manila         |
-| PL  | Poland         | Warsaw         |
-| PT  | Portugal       | Lisbon         |
-| RO  | Romania        | Bucharest      |
-| RS  | Serbia         | Belgrade       |
-| RU  | Russia         | Moscow         |
-| SE  | Sweden         | Stockholm      |
-| SG  | Singapore      | Singapore      |
-| SK  | Slovakia       | Bratislava     |
-| TH  | Thailand       | Bangkok        |
-| TR  | Turkey         | Istanbul       |
-| TW  | Taiwan         | Taipei         |
-| UA  | Ukraine        | Kyiv           |
-| US  | United States  | Seattle        |
-| US  | United States  | Silicon Valley |
-| US  | United States  | Phoenix        |
-| US  | United States  | Las Vegas      |
-| US  | United States  | Denver         |
-| US  | United States  | Dallas         |
-| US  | United States  | Los Angeles    |
-| US  | United States  | Atlanta        |
-| US  | United States  | New York       |
-| US  | United States  | Miami          |
-| US  | United States  | Boston         |
-| US  | United States  | Chicago        |
-| VN  | Vietnam        | Hanoi          |
-| ZA  | South Africa   | Johannesburg   |
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-<!-- PERSISTENT IDENTITY -->
-
-## Persistent Container Identity
-
-`ADGUARD_PERSISTENT_IDENTITY` is an opt-in feature that reapplies the container's in-namespace primary-interface effective MAC across `docker compose up/down`. Without it, the interface MAC that Docker assigns at container creation can rotate on every recreate, which AdGuard's server-side fingerprinting may detect and require a browser re-authentication. Note that this only addresses the in-namespace MAC — Docker's per-endpoint MAC metadata (visible via `docker inspect`) is set at container creation and is not part of the guarantee; see [Verified scope](#verified-scope) below.
-
-### Enabling
-
-Add to `.env`:
-
-```dotenv
-ADGUARD_PERSISTENT_IDENTITY=true
-```
-
-Behavior:
-
-- On first boot, the entrypoint generates a locally administered unicast MAC from `/dev/urandom`, writes it to `<DATA_DIR>/identity/mac` (mode 0600 inside a 0700 directory), and applies it to the default-route interface via `sudo -n ip link set`.
-- On every subsequent boot, the entrypoint re-reads the file, applies the stored MAC, and verifies the post-apply effective MAC matches. A mismatch or `ip link set` failure is **fail-closed** with exit 78 before any OAuth/CLI side effect.
-- If a previous AdGuard session (`active/`, `cli-home/`, OAuth data) is already present in the data volume, the current interface MAC is reused (smart-reuse). This prevents the first opt-in rotation but **does not guarantee** that the previous container's MAC or the OAuth session's server-side identity is preserved — the upstream AdGuard server may still treat the new install as a new device.
-- Auth-reset (`_reset_auth_data`) clears OAuth/CLI state but preserves `<DATA_DIR>/identity/`, so the MAC survives an auth failure. Browser re-authentication is still required.
-
-### Verifying
-
-Inside the running container:
+Set `ADGUARD_CONNECTION_LOCATION` to a location such as `JP` or `TOKYO`. After browser approval, list available locations from the running CLI:
 
 ```bash
-cat /home/appuser/.local/share/adguardvpn-cli/identity/mac
-ip -br link show eth0   # link/ether should match the file
+docker compose exec adguard-vpn-cli adguardvpn-cli list-locations
 ```
 
-### Manual rotation
+## UAT and platform status
 
-To deliberately rotate the in-namespace effective MAC (this may cause the upstream AdGuard server to require re-authentication), stop the service and remove the identity file from the persistence method you selected.
+**Production release is on hold.** Pre-release `v2.1.1-beta.1` was built from `bc09ae49ee` with AdGuard VPN CLI `v1.8.3`. Follow the [User Acceptance Guide](USER-ACCEPTANCE-GUIDE.md) to test a candidate image for your platform.
 
-For the default `./data` bind mount:
+| Platform | Build | Runtime evidence |
+| --- | --- | --- |
+| `linux/arm64` | Passed | CLI and nftables smoke checks passed on ARM64. Pre-auth admission returned `70`. |
+| `linux/amd64` | Passed | CLI and nftables smoke checks passed under Docker Desktop emulation. Pre-auth admission returned `70`. |
+| `linux/arm/v7` | Passed | The published image digest `sha256:8121a2e43ec944198f5e75fb37a3c63172c7eceddba14d2b4a700673bbc0c0b0` passed live TUN IPv4 tests in Docker on an ARM64 host with AArch32 execution and in a 32-bit ARM QEMU guest using TAP. Both allowed workload admission, carried HTTPS through `tun0`, resolved DNS over UDP and TCP, and blocked direct workload HTTPS on `eth0`. |
 
-```bash
-docker compose stop adguard-vpn-cli
-rm -f ./data/identity/mac
-docker compose up -d
-```
-
-For the named-volume alternative:
-
-```bash
-docker compose stop adguard-vpn-cli
-docker compose run --rm --no-deps --entrypoint rm adguard-vpn-cli \
-    -f /home/appuser/.local/share/adguardvpn-cli/identity/mac
-docker compose up -d
-```
-
-### Requirements and limits
-
-- Requires the image's `appuser ALL=(root) NOPASSWD: ALL` rule (installed by the Dockerfile) and `NET_ADMIN` capability (default in `docker-compose.yml`).
-- Hardened SOCKS deployments that drop `NET_ADMIN` will fail closed (exit 78) when this option is enabled. Plain SOCKS without `NET_ADMIN` continues to work, but only with `ADGUARD_PERSISTENT_IDENTITY=false`.
-- Each VPN container must have its **own** bind directory or named volume. Multiple containers sharing the same persistence storage will collide on the same identity file and the same first-boot write race; that configuration is not supported.
-- `network_mode: service:adguard-vpn-cli` (the qBittorrent-in-shared-namespace pattern in `How to use`) automatically inherits the VPN container's MAC — no extra configuration needed.
-- **Not supported** in `network_mode: host`, macvlan, Docker Desktop (without privileged Linux VM), or rootless Docker. The default `docker-compose.yml` is the only verified target.
-
-### Verified scope
-
-The guarantee covers the container's **network namespace effective MAC** (`ip link show <iface>`). Docker's per-endpoint MAC metadata (`docker inspect`) may diverge and is not part of the contract — always compare the in-namespace `ip link` value to `/home/appuser/.local/share/adguardvpn-cli/identity/mac`, not `docker inspect` output.
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-<!-- TROUBLESHOOTING -->
+Testing on physical ARMv7 hardware is pending. The ARMv7 live tests above cover the published TUN IPv4 path. Restart or recreate may require browser device authorization. Pre-auth admission returns `70`.
 
 ## Troubleshooting
 
-### OAuth authentication fails or times out
+Start with `docker compose logs adguard-vpn-cli`.
 
-Follow the latest device link in `docker compose logs adguard-vpn-cli`. An expired link may be replaced within the same startup. When the total login budget is exhausted, startup fails and further container restarts depend on the Compose policy. Keep the existing bind mount or named volume in place during authentication recovery. See [Authentication Setup](#authentication-setup) for timeout and reset details.
-
-### "Data directory is not writable" error
-
-The container runs as a non-root user (default UID 1001). If the bind-mounted data directory on the host is owned by a different user (e.g., root), the container cannot write to it:
-
-```text
-ERROR: Data directory is not writable: /home/appuser/.local/share/adguardvpn-cli
-ERROR: Run: sudo chown -R 1001:1001 ./data
-```
-
-For the default bind mount, run `sudo chown -R 1001:1001 ./data`. Adjust the UID/GID only if you built a custom image with different `PUID`/`PGID` build arguments. A newly created named volume normally inherits the image directory's ownership and does not need this host-side fix.
-
-### Kill switch terminates the container unexpectedly
-
-Check the logs for VPN service loss, IP probe exhaustion, leak detection, or firewall integrity failure. [Kill switch and Smart Reconnect](#kill-switch-and-smart-reconnect)
-
-- **Network instability after startup**: HTTP IP-detection failures trigger termination after the configured retries. Increase `ADGUARD_MAX_IP_DETECTION_RETRIES` or `ADGUARD_IP_DETECTION_RETRY_DELAY` if you have an unreliable network. The pre-VPN baseline still requires three direct attempts before startup can continue.
-- **High latency connections**: The kill switch check interval (default 8s) may be too fast for some VPN endpoints. Increase `ADGUARD_USE_KILL_SWITCH_CHECK_INTERVAL`.
-- **False positive leak detection**: If the VPN IP and real IP share the same upstream, disable the kill switch (`ADGUARD_USE_KILL_SWITCH=false`).
-
-### Container enters a restart loop
-
-- Check the container logs: `docker compose logs`.
-- Common causes:
-  1. **Missing TUN requirements** — For TUN mode, enable `NET_ADMIN` and map `/dev/net/tun`. Check the firewall prerequisites separately if it is enabled.
-  2. **OAuth not completed**: First start requires browser authentication within the timeout.
-  3. **Network not ready**: IP detection at startup may fail if the Docker bridge is not yet available.
-  4. **Config validation error**: Check for `ADGUARD_*` environment variable syntax errors.
-  5. **Bug**: If none of the above apply, open an [issue](https://github.com/supersunho/docker-adguardvpn-cli/issues).
-
-- **Contact support**: For non-this-project-specific AdGuard VPN help, see the upstream project.
-
-### SOCKS proxy is not working
-
-- Verify `ADGUARD_CONNECTION_TYPE=SOCKS` is set in `.env`.
-- If the SOCKS proxy is publicly exposed, set `ADGUARD_SOCKS5_USERNAME` and `ADGUARD_SOCKS5_PASSWORD` to enable authentication.
-- The SOCKS listener binds to `127.0.0.1:1080` by default. Use `ADGUARD_SOCKS5_HOST=0.0.0.0` to listen on all interfaces (requires Docker port publishing).
-
-### Ports 1080 / 6089 / 6881 — what are these?
-
-- **1080**: SOCKS5 proxy port (when `ADGUARD_CONNECTION_TYPE=SOCKS`).
-- **6089**: AdGuard VPN CLI internal API / DNS proxy port. Used for DNS filtering features.
-- **6881 (TCP+UDP)**: BitTorrent DHT / peer port. It is added only in the qBittorrent example, not in the repository's default Compose file. Bind to localhost on the host side if you do not need remote peers: `127.0.0.1:6881:6881`.
+| Symptom | What to check |
+| --- | --- |
+| OAuth link expired | Open the newest link in the logs. Keep the same data mount across attempts. [Authentication Setup](#authentication-setup) |
+| Data directory is unwritable | For the default bind mount, run `sudo chown -R 1001:1001 ./data`. Use your custom UID/GID if you rebuilt the image. |
+| Gateway keeps restarting | Check browser approval, configuration errors, startup network access, and TUN device permissions. |
+| Kill switch exits | Check the logs for service loss, exhausted IP probes, a detected leak, or firewall integrity failure. On slow links, review the probe interval and retry settings. |
+| SOCKS proxy is unreachable | Check `ADGUARD_CONNECTION_TYPE=SOCKS` and the listener address. The default `127.0.0.1:1080` is container-local. |
 
 ### Updating
 
@@ -548,71 +355,25 @@ For a preventive firewall deployment, stop dependent workloads first and use the
 
 ### Verifying VPN Protection
 
-To confirm the VPN tunnel is active and your traffic is routed through it:
+Compare the gateway's VPN egress IP with the direct host IP. For applications in a shared network namespace, repeat the applicable check from the workload.
 
-1. **Check the gateway and the workload's actual path.** Use `docker compose exec adguard-vpn-cli adguardvpn-cli status` for TUN status. Run the applicable public-IP check from the workload when testing shared networking. The examples below probe from the gateway. The SOCKS example assumes an unauthenticated loopback listener and explicitly selects the proxy.
+```bash
+# TUN using the default AUTO routing mode
+docker compose exec adguard-vpn-cli curl -4 --noproxy '*' -fsS https://checkip.amazonaws.com
 
-   ```bash
-   # TUN using the default AUTO routing mode
-   docker compose exec adguard-vpn-cli curl -4 --noproxy '*' -fsS https://checkip.amazonaws.com
+# SOCKS using the default loopback port
+docker compose exec adguard-vpn-cli curl -4 --noproxy '' -fsS \
+    --proxy socks5h://127.0.0.1:1080 https://checkip.amazonaws.com
+```
 
-   # SOCKS using the default loopback port
-   docker compose exec adguard-vpn-cli curl -4 --noproxy '' -fsS \
-       --proxy socks5h://127.0.0.1:1080 https://checkip.amazonaws.com
-   ```
-
-   Compare the result with the direct host IP. For authenticated SOCKS, use a credential-aware client. With the firewall off, `healthcheck.sh` also checks SOCKS egress. With the firewall on, it checks policy and listener readiness.
-
-2. **Check firewall behavior from an admitted workload.** VPN-path traffic should reach its destination, direct egress bound to the gateway's external interface should fail, and DNS should return a valid reply. The [UAT guide](USER-ACCEPTANCE-GUIDE.md) has commands for both modes.
-
-3. **Check disconnect behavior on an isolated gateway.** Run `docker compose exec adguard-vpn-cli adguardvpn-cli disconnect`. A detected service loss should exit when automatic reconnect is off. With it on, check the logs for bounded recovery and verify the workload's egress after reconnect. This exercises service disconnect handling. Leak detection is driven by the monitor's IP checks.
-
-### SOCKS mode IP detection
-
-When `ADGUARD_CONNECTION_TYPE=SOCKS`, the kill switch probes the public IP through the SOCKS5 proxy on every check so it can tell a real leak apart from the listener staying open. The probe pool is a small set of public IP-echo services:
-
-- `aws` — `https://checkip.amazonaws.com`
-- `ipify` — `https://api.ipify.org`
-- `ipinfo` — `https://ipinfo.io/ip`
-- `ifconfig` — `https://ifconfig.co/ip`
-- `ident` — `https://ident.me`
-
-The first call picks a working service in fixed order and locks to it for the lifetime of the kill-switch process. If that service fails, the lock is cleared and the next attempt re-discovers a working service. The monitoring path (`ks_detect_ip_consistent`) always uses HTTP for both TUN and SOCKS modes. TUN startup discovery (`get_public_ip`) may use four DNS resolvers plus HTTP; SOCKS startup discovery (`get_public_ip_direct`) uses direct HTTP only so the pre-VPN baseline bypasses the proxy.
-
-If proxy egress probes exhaust their retries, the kill switch exits. A detected VPN service disconnect follows the reconnect policy above. To reduce how often the kill switch probes in SOCKS mode, increase `ADGUARD_USE_KILL_SWITCH_SOCKS_CHECK_INTERVAL` (for example, `15` or `30`). Leave it unset or empty to inherit `ADGUARD_USE_KILL_SWITCH_CHECK_INTERVAL`.
+For authenticated SOCKS, use a credential-aware client. For direct egress, DNS, and reconnect checks from an admitted workload, follow the [User Acceptance Guide](USER-ACCEPTANCE-GUIDE.md).
 
 <!-- SECURITY CONSIDERATIONS -->
 
 ## Security Considerations
 
-### NOPASSWD sudo for appuser
+- **Gateway privileges.** The image grants `appuser` `NOPASSWD:ALL` for container setup and firewall administration. Keep applications in separate containers.
+- **Published ports.** Compose binds SOCKS5 (`1080`) and the internal API/DNS port (`6089`) to the host's loopback address. Keep `6089` private. Before exposing SOCKS, configure authentication and firewall restrictions.
+- **Image builds.** The Dockerfile verifies the installer against the upstream GitHub release asset digest and logs the installed binary's SHA-256. Keep `.dockerignore` in place to exclude local environment files from the build context.
 
-The Dockerfile grants `appuser` `NOPASSWD:ALL` for operations such as TUN setup and preventive firewall administration. Code running in the gateway can invoke sudo with the gateway's container privileges. Run application workloads in separate containers.
-
-### Upstream installer execution
-
-The Dockerfile downloads and executes the upstream install script from a GitHub release. This is inherent to the current AdGuard VPN CLI distribution model. The image build verifies the script before execution. Mitigations include:
-
-- SHA256 computation and logging of both `install.sh` and the installed binary for audit trail.
-- Fail-closed verification against the GitHub Release API's `install.sh` asset digest. The build fails when the digest is unavailable or mismatched.
-- Validation of the GitHub API release tag against `vX.Y.Z` with an optional prerelease suffix to catch anomalous responses.
-
-### Exposed ports in production
-
-The default `docker-compose.yml` binds `1080` and `6089` to localhost only. If remote access is required, change the host-side binding explicitly and configure SOCKS5 authentication and firewall restrictions before deployment.
-
-Do **not** expose port `6089` to the public internet — it is an internal API and DNS proxy port used by AdGuard VPN CLI for DNS filtering configuration.
-
-### Build context sensitivity
-
-The `.dockerignore` file excludes `.env` and `.env.example` from the build context. Verify your `.dockerignore` is present if you rebuild the image, or your environment file may leak into the image layers.
-
-
-## References
-
-- [AdguardTeam/AdGuardVPNCLI](https://github.com/AdguardTeam/AdGuardVPNCLI)
-
-[forks-shield]: https://img.shields.io/github/forks/supersunho/docker-adguardvpn-cli.svg?style=for-the-badge
-[forks-url]: https://github.com/supersunho/docker-adguardvpn-cli/network/members
-[stars-shield]: https://img.shields.io/github/stars/supersunho/docker-adguardvpn-cli.svg?style=for-the-badge
-[stars-url]: https://github.com/supersunho/docker-adguardvpn-cli/stargazers
+[Report a bug](https://github.com/supersunho/docker-adguardvpn-cli/issues/new?labels=bug&template=bug-report---.md) · [Request a feature](https://github.com/supersunho/docker-adguardvpn-cli/issues/new?labels=enhancement&template=feature-request---.md)

@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+
+
+
+<svg width="656pt" height="937pt"
+ viewBox="0.00 0.00 656.41 936.56" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(17.28 919.28)">
+<title>G</title>
+<polygon fill="#f8fafc" stroke="transparent" points="-17.28,17.28 -17.28,-919.28 639.13,-919.28 639.13,17.28 -17.28,17.28"/>
+<text text-anchor="middle" x="310.92" y="-882" font-family="DejaVu Sans" font-size="20.00" fill="#243247">Workload admission and lifecycle</text>
+
+<g id="node1" class="node">
+<title>A</title>
+<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M235,-872C235,-872 137,-872 137,-872 131,-872 125,-866 125,-860 125,-860 125,-848 125,-848 125,-842 131,-836 137,-836 137,-836 235,-836 235,-836 241,-836 247,-842 247,-848 247,-848 247,-860 247,-860 247,-866 241,-872 235,-872"/>
+<text text-anchor="middle" x="186" y="-850.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Start gateway</text>
+</g>
+
+<g id="node2" class="node">
+<title>B</title>
+<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M280,-801C280,-801 92,-801 92,-801 86,-801 80,-795 80,-789 80,-789 80,-767 80,-767 80,-761 86,-755 92,-755 92,-755 280,-755 280,-755 286,-755 292,-761 292,-767 292,-767 292,-789 292,-789 292,-795 286,-801 280,-801"/>
+<text text-anchor="middle" x="186" y="-781.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Bootstrap policy; admission</text>
+<text text-anchor="middle" x="186" y="-767.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">closed</text>
+</g>
+
+<g id="edge1" class="edge">
+<title>A&#45;&gt;B</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M186,-835.84C186,-827.68 186,-817.71 186,-808.4"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="188.52,-808.33 186,-801.13 183.48,-808.33 188.52,-808.33"/>
+</g>
+
+<g id="node3" class="node">
+<title>C</title>
+<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M290,-720C290,-720 82,-720 82,-720 76,-720 70,-714 70,-708 70,-708 70,-696 70,-696 70,-690 76,-684 82,-684 82,-684 290,-684 290,-684 296,-684 302,-690 302,-696 302,-696 302,-708 302,-708 302,-714 296,-720 290,-720"/>
+<text text-anchor="middle" x="186" y="-698.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Authenticate and connect VPN</text>
+</g>
+
+<g id="edge2" class="edge">
+<title>B&#45;&gt;C</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M186,-754.8C186,-746.24 186,-736.41 186,-727.63"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="188.52,-727.45 186,-720.25 183.48,-727.45 188.52,-727.45"/>
+</g>
+
+<g id="node4" class="node">
+<title>D</title>
+<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M282.5,-649C282.5,-649 89.5,-649 89.5,-649 83.5,-649 77.5,-643 77.5,-637 77.5,-637 77.5,-615 77.5,-615 77.5,-609 83.5,-603 89.5,-603 89.5,-603 282.5,-603 282.5,-603 288.5,-603 294.5,-609 294.5,-615 294.5,-615 294.5,-637 294.5,-637 294.5,-643 288.5,-649 282.5,-649"/>
+<text text-anchor="middle" x="186" y="-629.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Apply policy; start local DNS</text>
+<text text-anchor="middle" x="186" y="-615.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">listeners</text>
+</g>
+
+<g id="edge3" class="edge">
+<title>C&#45;&gt;D</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M186,-683.84C186,-675.68 186,-665.71 186,-656.4"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="188.52,-656.33 186,-649.13 183.48,-656.33 188.52,-656.33"/>
+</g>
+
+<g id="node5" class="node">
+<title>E</title>
+<polygon fill="#fef3c7" stroke="#b45309" stroke-width="1.3" points="186,-568 0,-536 186,-504 372,-536 186,-568"/>
+<text text-anchor="middle" x="186" y="-532.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Host admission passes?</text>
+</g>
+
+<g id="edge4" class="edge">
+<title>D&#45;&gt;E</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M186,-602.79C186,-594.52 186,-584.86 186,-575.54"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="188.52,-575.37 186,-568.17 183.48,-575.37 188.52,-575.37"/>
+</g>
+
+<g id="node6" class="node">
+<title>F</title>
+<path fill="#fee2e2" stroke="#b91c1c" stroke-width="1.3" d="M210,-459C210,-459 50,-459 50,-459 44,-459 38,-453 38,-447 38,-447 38,-435 38,-435 38,-429 44,-423 50,-423 50,-423 210,-423 210,-423 216,-423 222,-429 222,-435 222,-435 222,-447 222,-447 222,-453 216,-459 210,-459"/>
+<text text-anchor="middle" x="130" y="-437.6" font-family="DejaVu Sans" font-size="13.00" fill="#7f1d1d">Keep workload stopped</text>
+</g>
+
+<g id="edge5" class="edge">
+<title>E&#45;&gt;F</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M169.05,-506.84C161.1,-493.64 151.73,-478.09 144.17,-465.53"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="146.26,-464.12 140.39,-459.26 141.95,-466.72 146.26,-464.12"/>
+<text text-anchor="middle" x="164" y="-479" font-family="DejaVu Sans" font-size="10.00" fill="#334155">No</text>
+</g>
+
+<g id="node7" class="node">
+<title>G</title>
+<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M358.5,-459C358.5,-459 257.5,-459 257.5,-459 251.5,-459 245.5,-453 245.5,-447 245.5,-447 245.5,-435 245.5,-435 245.5,-429 251.5,-423 257.5,-423 257.5,-423 358.5,-423 358.5,-423 364.5,-423 370.5,-429 370.5,-435 370.5,-435 370.5,-447 370.5,-447 370.5,-453 364.5,-459 358.5,-459"/>
+<text text-anchor="middle" x="308" y="-437.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">Start workload</text>
+</g>
+
+<g id="edge7" class="edge">
+<title>E&#45;&gt;G</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M200.3,-506.18C206.69,-495.58 215.04,-484.18 225,-476 231.49,-470.67 238.92,-466.08 246.62,-462.15"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="247.74,-464.4 253.13,-459 245.55,-459.87 247.74,-464.4"/>
+<text text-anchor="middle" x="233" y="-479" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Yes</text>
+</g>
+
+<g id="edge6" class="edge">
+<title>F&#45;&gt;E</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" stroke-dasharray="5,2" d="M222.23,-456.3C231.45,-461.19 239.71,-467.6 246,-476 254.13,-486.85 248.48,-497.59 237.96,-506.87"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="236.12,-505.12 232.07,-511.59 239.27,-509.06 236.12,-505.12"/>
+<text text-anchor="middle" x="301" y="-479" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Recheck when ready</text>
+</g>
+
+<g id="node8" class="node">
+<title>H</title>
+<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M423.5,-388C423.5,-388 192.5,-388 192.5,-388 186.5,-388 180.5,-382 180.5,-376 180.5,-376 180.5,-364 180.5,-364 180.5,-358 186.5,-352 192.5,-352 192.5,-352 423.5,-352 423.5,-352 429.5,-352 435.5,-358 435.5,-364 435.5,-364 435.5,-376 435.5,-376 435.5,-382 429.5,-388 423.5,-388"/>
+<text text-anchor="middle" x="308" y="-366.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">Check actual VPN egress and DNS</text>
+</g>
+
+<g id="edge8" class="edge">
+<title>G&#45;&gt;H</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M308,-422.94C308,-414.71 308,-404.68 308,-395.64"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="310.52,-395.54 308,-388.34 305.48,-395.54 310.52,-395.54"/>
+</g>
+
+<g id="node9" class="node">
+<title>I</title>
+<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M396,-317C396,-317 220,-317 220,-317 214,-317 208,-311 208,-305 208,-305 208,-283 208,-283 208,-277 214,-271 220,-271 220,-271 396,-271 396,-271 402,-271 408,-277 408,-283 408,-283 408,-305 408,-305 408,-311 402,-317 396,-317"/>
+<text text-anchor="middle" x="308" y="-297.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Before gateway restart or</text>
+<text text-anchor="middle" x="308" y="-283.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">recreate: stop workload</text>
+</g>
+
+<g id="edge9" class="edge">
+<title>H&#45;&gt;I</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M308,-351.84C308,-343.68 308,-333.71 308,-324.4"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="310.52,-324.33 308,-317.13 305.48,-324.33 310.52,-324.33"/>
+</g>
+
+<g id="node10" class="node">
+<title>J</title>
+<polygon fill="#fef3c7" stroke="#b45309" stroke-width="1.3" points="308,-236 146,-204 308,-172 470,-204 308,-236"/>
+<text text-anchor="middle" x="308" y="-200.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Gateway recreated?</text>
+</g>
+
+<g id="edge10" class="edge">
+<title>I&#45;&gt;J</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M308,-270.79C308,-262.52 308,-252.86 308,-243.54"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="310.52,-243.37 308,-236.17 305.48,-243.37 310.52,-243.37"/>
+</g>
+
+<g id="node11" class="node">
+<title>N</title>
+<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M310.5,-127C310.5,-127 101.5,-127 101.5,-127 95.5,-127 89.5,-121 89.5,-115 89.5,-115 89.5,-93 89.5,-93 89.5,-87 95.5,-81 101.5,-81 101.5,-81 310.5,-81 310.5,-81 316.5,-81 322.5,-87 322.5,-93 322.5,-93 322.5,-115 322.5,-115 322.5,-121 316.5,-127 310.5,-127"/>
+<text text-anchor="middle" x="206" y="-107.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Recreate gateway and wait for</text>
+<text text-anchor="middle" x="206" y="-93.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">readiness</text>
+</g>
+
+<g id="edge11" class="edge">
+<title>J&#45;&gt;N</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M281.2,-177.25C266.8,-163.41 249.04,-146.35 234.4,-132.28"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="236.1,-130.42 229.16,-127.25 232.6,-134.05 236.1,-130.42"/>
+<text text-anchor="middle" x="265" y="-147" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Yes</text>
+</g>
+
+<g id="node13" class="node">
+<title>M</title>
+<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M582,-127C582,-127 358,-127 358,-127 352,-127 346,-121 346,-115 346,-115 346,-93 346,-93 346,-87 352,-81 358,-81 358,-81 582,-81 582,-81 588,-81 594,-87 594,-93 594,-93 594,-115 594,-115 594,-121 588,-127 582,-127"/>
+<text text-anchor="middle" x="470" y="-107.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Restart gateway; approve device</text>
+<text text-anchor="middle" x="470" y="-93.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">if needed</text>
+</g>
+
+<g id="edge13" class="edge">
+<title>J&#45;&gt;M</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M339.86,-178.15C354.7,-167.08 372.84,-154.26 390,-144 397.93,-139.26 406.51,-134.61 415.02,-130.27"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="416.2,-132.49 421.49,-127 413.93,-127.99 416.2,-132.49"/>
+<text text-anchor="middle" x="397" y="-147" font-family="DejaVu Sans" font-size="10.00" fill="#334155">No</text>
+</g>
+
+<g id="node12" class="node">
+<title>K</title>
+<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M302,-46C302,-46 110,-46 110,-46 104,-46 98,-40 98,-34 98,-34 98,-12 98,-12 98,-6 104,0 110,0 110,0 302,0 302,0 308,0 314,-6 314,-12 314,-12 314,-34 314,-34 314,-40 308,-46 302,-46"/>
+<text text-anchor="middle" x="206" y="-26.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Recreate workload with new</text>
+<text text-anchor="middle" x="206" y="-12.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">namespace reference</text>
+</g>
+
+<g id="edge12" class="edge">
+<title>N&#45;&gt;K</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M206,-80.99C206,-72.51 206,-62.67 206,-53.58"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="208.52,-53.36 206,-46.16 203.48,-53.36 208.52,-53.36"/>
+</g>
+
+<g id="edge14" class="edge">
+<title>K&#45;&gt;E</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" stroke-dasharray="5,2" d="M314.1,-24.08C419.4,-26.73 568.88,-38.22 606,-81 665.78,-149.9 540.18,-174.33 494,-253 461.84,-307.79 479.47,-333.39 447,-388 416.61,-439.11 407.59,-455.75 357,-487 334.94,-500.63 308.92,-510.48 283.92,-517.57"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="283.18,-515.16 276.9,-519.5 284.51,-520.02 283.18,-515.16"/>
+</g>
+
+<g id="edge15" class="edge">
+<title>M&#45;&gt;E</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" stroke-dasharray="5,2" d="M476.8,-127.32C490.47,-176.01 517.6,-294.87 488,-388 471.68,-439.36 463.08,-457.48 418,-487 389.41,-505.72 354.94,-517.34 321.41,-524.51"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="320.82,-522.06 314.28,-525.97 321.83,-526.99 320.82,-522.06"/>
+</g>
+</g>
+</svg>

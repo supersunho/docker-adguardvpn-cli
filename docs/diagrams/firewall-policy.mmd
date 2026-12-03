@@ -1,0 +1,18 @@
+flowchart TD
+    subgraph NS["Shared network namespace"]
+        G["Gateway / trusted cgroup"] --> P["nftables outbound policy"]
+        W["Workload / separate cgroup"] --> P
+        P -->|Approved gateway endpoint tuple| C["VPN control and transport"]
+        P -->|Authorized mode-specific path| V["TUN or loopback SOCKS5"]
+        P -->|Explicit LAN exception| L["Approved LAN CIDR"]
+        P -->|Unauthorized direct egress| D["DROP"]
+    end
+    V --> C
+    C --> S["VPN server"]
+    class C,V,S good
+    class D bad
+    class G,W,P,L neutral
+    classDef good fill:#dcfce7,stroke:#15803d,color:#14532d
+    classDef bad fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d
+    classDef wait fill:#fef3c7,stroke:#b45309,color:#78350f
+    classDef neutral fill:#e2e8f0,stroke:#64748b,color:#1e293b

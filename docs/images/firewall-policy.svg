@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+
+
+
+<svg width="671pt" height="444pt"
+ viewBox="0.00 0.00 670.56 443.56" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(17.28 426.28)">
+<title>G</title>
+<polygon fill="#f8fafc" stroke="transparent" points="-17.28,17.28 -17.28,-426.28 653.28,-426.28 653.28,17.28 -17.28,17.28"/>
+<text text-anchor="middle" x="318" y="-389" font-family="DejaVu Sans" font-size="20.00" fill="#243247">Preventive firewall policy</text>
+<g id="clust1" class="cluster">
+<title>cluster_NS</title>
+<path fill="#f8fafc" stroke="#94a3b8" stroke-dasharray="5,2" d="M20,-63C20,-63 616,-63 616,-63 622,-63 628,-69 628,-75 628,-75 628,-359 628,-359 628,-365 622,-371 616,-371 616,-371 20,-371 20,-371 14,-371 8,-365 8,-359 8,-359 8,-75 8,-75 8,-69 14,-63 20,-63"/>
+<text text-anchor="middle" x="318" y="-356.6" font-family="DejaVu Sans" font-size="13.00" fill="#334155">Shared network namespace</text>
+</g>
+
+<g id="node1" class="node">
+<title>G</title>
+<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M529.5,-341C529.5,-341 356.5,-341 356.5,-341 350.5,-341 344.5,-335 344.5,-329 344.5,-329 344.5,-317 344.5,-317 344.5,-311 350.5,-305 356.5,-305 356.5,-305 529.5,-305 529.5,-305 535.5,-305 541.5,-311 541.5,-317 541.5,-317 541.5,-329 541.5,-329 541.5,-335 535.5,-341 529.5,-341"/>
+<text text-anchor="middle" x="443" y="-319.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Gateway / trusted cgroup</text>
+</g>
+
+<g id="node2" class="node">
+<title>P</title>
+<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M391.5,-270C391.5,-270 222.5,-270 222.5,-270 216.5,-270 210.5,-264 210.5,-258 210.5,-258 210.5,-246 210.5,-246 210.5,-240 216.5,-234 222.5,-234 222.5,-234 391.5,-234 391.5,-234 397.5,-234 403.5,-240 403.5,-246 403.5,-246 403.5,-258 403.5,-258 403.5,-264 397.5,-270 391.5,-270"/>
+<text text-anchor="middle" x="307" y="-248.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">nftables outbound policy</text>
+</g>
+
+<g id="edge1" class="edge">
+<title>G&#45;&gt;P</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M409.38,-304.94C390.58,-295.41 367.03,-283.46 347.25,-273.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="348.26,-271.11 340.7,-270.1 345.98,-275.6 348.26,-271.11"/>
+</g>
+
+<g id="node4" class="node">
+<title>C</title>
+<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M272,-107C272,-107 96,-107 96,-107 90,-107 84,-101 84,-95 84,-95 84,-83 84,-83 84,-77 90,-71 96,-71 96,-71 272,-71 272,-71 278,-71 284,-77 284,-83 284,-83 284,-95 284,-95 284,-101 278,-107 272,-107"/>
+<text text-anchor="middle" x="184" y="-85.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">VPN control and transport</text>
+</g>
+
+<g id="edge3" class="edge">
+<title>P&#45;&gt;C</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M210.32,-235.79C146.29,-223.51 70.63,-204.01 51,-178 41.36,-165.23 41.98,-155.21 51,-142 60.66,-127.85 74.8,-117.54 90.3,-110.05"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="91.5,-112.27 97.02,-107 89.42,-107.68 91.5,-112.27"/>
+<text text-anchor="middle" x="97" y="-163" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Approved gateway</text>
+<text text-anchor="middle" x="97" y="-152" font-family="DejaVu Sans" font-size="10.00" fill="#334155">endpoint tuple</text>
+</g>
+
+<g id="node5" class="node">
+<title>V</title>
+<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M338,-178C338,-178 166,-178 166,-178 160,-178 154,-172 154,-166 154,-166 154,-154 154,-154 154,-148 160,-142 166,-142 166,-142 338,-142 338,-142 344,-142 350,-148 350,-154 350,-154 350,-166 350,-166 350,-172 344,-178 338,-178"/>
+<text text-anchor="middle" x="252" y="-156.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">TUN or loopback SOCKS5</text>
+</g>
+
+<g id="edge4" class="edge">
+<title>P&#45;&gt;V</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M273.84,-233.87C267.65,-229.21 261.91,-223.59 258,-217 252.42,-207.59 250.57,-195.72 250.26,-185.32"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="252.78,-185.28 250.27,-178.07 247.74,-185.27 252.78,-185.28"/>
+<text text-anchor="middle" x="305" y="-209" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Authorized</text>
+<text text-anchor="middle" x="305" y="-198" font-family="DejaVu Sans" font-size="10.00" fill="#334155">mode&#45;specific path</text>
+</g>
+
+<g id="node6" class="node">
+<title>L</title>
+<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M519,-178C519,-178 385,-178 385,-178 379,-178 373,-172 373,-166 373,-166 373,-154 373,-154 373,-148 379,-142 385,-142 385,-142 519,-142 519,-142 525,-142 531,-148 531,-154 531,-154 531,-166 531,-166 531,-172 525,-178 519,-178"/>
+<text text-anchor="middle" x="452" y="-156.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Approved LAN CIDR</text>
+</g>
+
+<g id="edge5" class="edge">
+<title>P&#45;&gt;L</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M330.44,-233.76C337.69,-228.41 345.69,-222.48 353,-217 365.95,-207.3 368.21,-203.46 382,-195 389.74,-190.25 398.23,-185.65 406.56,-181.45"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="408.15,-183.48 413.49,-178.03 405.92,-178.96 408.15,-183.48"/>
+<text text-anchor="middle" x="437.5" y="-203.5" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Explicit LAN exception</text>
+</g>
+
+<g id="node7" class="node">
+<title>D</title>
+<path fill="#fee2e2" stroke="#b91c1c" stroke-width="1.3" d="M607.5,-178C607.5,-178 566.5,-178 566.5,-178 560.5,-178 554.5,-172 554.5,-166 554.5,-166 554.5,-154 554.5,-154 554.5,-148 560.5,-142 566.5,-142 566.5,-142 607.5,-142 607.5,-142 613.5,-142 619.5,-148 619.5,-154 619.5,-154 619.5,-166 619.5,-166 619.5,-172 613.5,-178 607.5,-178"/>
+<text text-anchor="middle" x="587" y="-156.6" font-family="DejaVu Sans" font-size="13.00" fill="#7f1d1d">DROP</text>
+</g>
+
+<g id="edge6" class="edge">
+<title>P&#45;&gt;D</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M403.94,-240.22C433.46,-235.13 465.6,-227.72 494,-217 516.77,-208.4 540.23,-194.23 557.9,-182.29"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="559.62,-184.17 564.13,-178.01 556.77,-180.01 559.62,-184.17"/>
+<text text-anchor="middle" x="584.5" y="-209" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Unauthorized direct</text>
+<text text-anchor="middle" x="584.5" y="-198" font-family="DejaVu Sans" font-size="10.00" fill="#334155">egress</text>
+</g>
+
+<g id="node3" class="node">
+<title>W</title>
+<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M309,-341C309,-341 121,-341 121,-341 115,-341 109,-335 109,-329 109,-329 109,-317 109,-317 109,-311 115,-305 121,-305 121,-305 309,-305 309,-305 315,-305 321,-311 321,-317 321,-317 321,-329 321,-329 321,-335 315,-341 309,-341"/>
+<text text-anchor="middle" x="215" y="-319.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Workload / separate cgroup</text>
+</g>
+
+<g id="edge2" class="edge">
+<title>W&#45;&gt;P</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M237.74,-304.94C250.02,-295.74 265.29,-284.28 278.37,-274.48"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="279.95,-276.44 284.2,-270.1 276.93,-272.4 279.95,-276.44"/>
+</g>
+
+<g id="node8" class="node">
+<title>S</title>
+<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M222.5,-36C222.5,-36 145.5,-36 145.5,-36 139.5,-36 133.5,-30 133.5,-24 133.5,-24 133.5,-12 133.5,-12 133.5,-6 139.5,0 145.5,0 145.5,0 222.5,0 222.5,0 228.5,0 234.5,-6 234.5,-12 234.5,-12 234.5,-24 234.5,-24 234.5,-30 228.5,-36 222.5,-36"/>
+<text text-anchor="middle" x="184" y="-14.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">VPN server</text>
+</g>
+
+<g id="edge8" class="edge">
+<title>C&#45;&gt;S</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M184,-70.94C184,-62.71 184,-52.68 184,-43.64"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="186.52,-43.54 184,-36.34 181.48,-43.54 186.52,-43.54"/>
+</g>
+
+<g id="edge7" class="edge">
+<title>V&#45;&gt;C</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M235.19,-141.94C226.43,-133.05 215.6,-122.07 206.17,-112.49"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="207.94,-110.7 201.09,-107.34 204.35,-114.24 207.94,-110.7"/>
+</g>
+</g>
+</svg>

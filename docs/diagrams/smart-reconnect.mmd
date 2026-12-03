@@ -1,0 +1,25 @@
+flowchart TD
+    A["VPN service monitoring"] --> B{"Failure type"}
+    B -->|Transient service loss| C{"Auto reconnect enabled?"}
+    B -->|Integrity failure or exhausted IP probes| X["Exit gateway"]
+    B -->|Detected leak| L["Apply configured tolerance and warning policy"]
+    C -->|No| X
+    C -->|Yes| D["If firewall enabled: close admission and quarantine"]
+    D --> E["Retry configured location"]
+    E --> F{"Connection restored?"}
+    F -->|No| G{"Retry budget remains?"}
+    G -->|Yes| H["Backoff; retry or use fastest selector"]
+    H --> F
+    G -->|No| X
+    F -->|Yes| I["If firewall enabled: restore policy and DNS"]
+    I --> J{"Recovery checks pass?"}
+    J -->|Yes| A
+    J -->|No| X
+    class A,I good
+    class C,D,E,F,G,H,J wait
+    class X bad
+    class L neutral
+    classDef good fill:#dcfce7,stroke:#15803d,color:#14532d
+    classDef bad fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d
+    classDef wait fill:#fef3c7,stroke:#b45309,color:#78350f
+    classDef neutral fill:#e2e8f0,stroke:#64748b,color:#1e293b

@@ -1,0 +1,20 @@
+sequenceDiagram
+    participant U as Operator
+    participant G as Docker gateway
+    participant A as AdGuard VPN
+    U->>G: Start with Docker Compose
+    opt Preventive firewall enabled
+        G->>G: Install bootstrap policy and close admission
+    end
+    opt Device approval required
+        G-->>U: Print latest device link
+        U->>A: Approve in browser
+        A-->>G: Device approved
+    end
+    G->>A: Connect VPN
+    G-->>U: Check mode-specific connection status
+    opt Preventive firewall enabled
+        G->>G: Refresh endpoints, apply policy, start DNS listeners
+        U->>G: Request host admission
+        G-->>U: Start workload only if admission passes
+    end

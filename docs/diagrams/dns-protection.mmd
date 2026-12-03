@@ -1,0 +1,21 @@
+flowchart TD
+    A["Workload DNS request / TCP or UDP 53"] --> B["nftables DNS redirect"]
+    B --> C["Local DNS service"]
+    C --> D{"DoH configured?"}
+    D -->|Yes| E["HTTPS resolver with bootstrap IP"]
+    D -->|No| F["Configured TCP or UDP resolver path"]
+    E --> G{"VPN mode"}
+    G -->|TUN| H["HTTPS via tun0"]
+    G -->|SOCKS| I["HTTPS via loopback SOCKS5"]
+    H --> J["DoH upstream"]
+    I --> J
+    F --> K["VPN-reachable DNS upstream"]
+    J --> L["DNS response"]
+    K --> L
+    class B,C,H,I,J,L good
+    class D,G wait
+    class F,K neutral
+    classDef good fill:#dcfce7,stroke:#15803d,color:#14532d
+    classDef bad fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d
+    classDef wait fill:#fef3c7,stroke:#b45309,color:#78350f
+    classDef neutral fill:#e2e8f0,stroke:#64748b,color:#1e293b

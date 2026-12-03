@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+
+
+
+<svg width="1059pt" height="900pt"
+ viewBox="0.00 0.00 1058.78 899.56" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(17.28 882.28)">
+<title>G</title>
+<polygon fill="#f8fafc" stroke="transparent" points="-17.28,17.28 -17.28,-882.28 1041.5,-882.28 1041.5,17.28 -17.28,17.28"/>
+<text text-anchor="middle" x="512.11" y="-845" font-family="DejaVu Sans" font-size="20.00" fill="#243247">Smart Reconnect and Failover</text>
+
+<g id="node1" class="node">
+<title>A</title>
+<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M813.5,-835C813.5,-835 654.5,-835 654.5,-835 648.5,-835 642.5,-829 642.5,-823 642.5,-823 642.5,-811 642.5,-811 642.5,-805 648.5,-799 654.5,-799 654.5,-799 813.5,-799 813.5,-799 819.5,-799 825.5,-805 825.5,-811 825.5,-811 825.5,-823 825.5,-823 825.5,-829 819.5,-835 813.5,-835"/>
+<text text-anchor="middle" x="734" y="-813.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">VPN service monitoring</text>
+</g>
+
+<g id="node2" class="node">
+<title>B</title>
+<polygon fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" points="734,-764 628,-732 734,-700 840,-732 734,-764"/>
+<text text-anchor="middle" x="734" y="-728.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Failure type</text>
+</g>
+
+<g id="edge1" class="edge">
+<title>A&#45;&gt;B</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M734,-798.8C734,-790.86 734,-781.08 734,-771.51"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="736.52,-771.47 734,-764.27 731.48,-771.47 736.52,-771.47"/>
+</g>
+
+<g id="node3" class="node">
+<title>C</title>
+<polygon fill="#fef3c7" stroke="#b45309" stroke-width="1.3" points="343,-655 148,-623 343,-591 538,-623 343,-655"/>
+<text text-anchor="middle" x="343" y="-619.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Auto reconnect enabled?</text>
+</g>
+
+<g id="edge2" class="edge">
+<title>B&#45;&gt;C</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M680.04,-716.23C612.97,-697.88 497.98,-666.41 421.24,-645.41"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="421.54,-642.88 413.93,-643.41 420.21,-647.74 421.54,-642.88"/>
+<text text-anchor="middle" x="604" y="-675" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Transient service loss</text>
+</g>
+
+<g id="node4" class="node">
+<title>X</title>
+<path fill="#fee2e2" stroke="#b91c1c" stroke-width="1.3" d="M232,-36C232,-36 142,-36 142,-36 136,-36 130,-30 130,-24 130,-24 130,-12 130,-12 130,-6 136,0 142,0 142,0 232,0 232,0 238,0 244,-6 244,-12 244,-12 244,-24 244,-24 244,-30 238,-36 232,-36"/>
+<text text-anchor="middle" x="187" y="-14.6" font-family="DejaVu Sans" font-size="13.00" fill="#7f1d1d">Exit gateway</text>
+</g>
+
+<g id="edge3" class="edge">
+<title>B&#45;&gt;X</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M734,-699.63C734,-678.3 734,-649.45 734,-624 734,-624 734,-624 734,-112 734,-94.58 725.16,-89.58 710,-81 633.03,-37.44 373.74,-24.31 251.63,-20.49"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="251.41,-17.97 244.14,-20.27 251.26,-23 251.41,-17.97"/>
+<text text-anchor="middle" x="784" y="-394" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Integrity failure or</text>
+<text text-anchor="middle" x="784" y="-383" font-family="DejaVu Sans" font-size="10.00" fill="#334155">exhausted IP probes</text>
+</g>
+
+<g id="node5" class="node">
+<title>L</title>
+<path fill="#e2e8f0" stroke="#64748b" stroke-width="1.3" d="M994.5,-646C994.5,-646 781.5,-646 781.5,-646 775.5,-646 769.5,-640 769.5,-634 769.5,-634 769.5,-612 769.5,-612 769.5,-606 775.5,-600 781.5,-600 781.5,-600 994.5,-600 994.5,-600 1000.5,-600 1006.5,-606 1006.5,-612 1006.5,-612 1006.5,-634 1006.5,-634 1006.5,-640 1000.5,-646 994.5,-646"/>
+<text text-anchor="middle" x="888" y="-626.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">Apply configured tolerance and</text>
+<text text-anchor="middle" x="888" y="-612.6" font-family="DejaVu Sans" font-size="13.00" fill="#1e293b">warning policy</text>
+</g>
+
+<g id="edge4" class="edge">
+<title>B&#45;&gt;L</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M765.16,-709.35C789.66,-692.33 823.87,-668.56 849.98,-650.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="851.61,-652.35 856.09,-646.17 848.74,-648.21 851.61,-652.35"/>
+<text text-anchor="middle" x="849.5" y="-675" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Detected leak</text>
+</g>
+
+<g id="edge5" class="edge">
+<title>C&#45;&gt;X</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M223.52,-610.5C124.53,-597.55 0,-571.76 0,-524 0,-524 0,-524 0,-112 0,-55.79 68.59,-33.55 122.69,-24.75"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="123.14,-27.23 129.88,-23.65 122.38,-22.25 123.14,-27.23"/>
+<text text-anchor="middle" x="7" y="-328.5" font-family="DejaVu Sans" font-size="10.00" fill="#334155">No</text>
+</g>
+
+<g id="node6" class="node">
+<title>D</title>
+<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M431.5,-546C431.5,-546 254.5,-546 254.5,-546 248.5,-546 242.5,-540 242.5,-534 242.5,-534 242.5,-512 242.5,-512 242.5,-506 248.5,-500 254.5,-500 254.5,-500 431.5,-500 431.5,-500 437.5,-500 443.5,-506 443.5,-512 443.5,-512 443.5,-534 443.5,-534 443.5,-540 437.5,-546 431.5,-546"/>
+<text text-anchor="middle" x="343" y="-526.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">If firewall enabled: close</text>
+<text text-anchor="middle" x="343" y="-512.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">admission and quarantine</text>
+</g>
+
+<g id="edge6" class="edge">
+<title>C&#45;&gt;D</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M343,-590.99C343,-579.03 343,-565.41 343,-553.59"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="345.52,-553.32 343,-546.12 340.48,-553.32 345.52,-553.32"/>
+<text text-anchor="middle" x="351" y="-566" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Yes</text>
+</g>
+
+<g id="node7" class="node">
+<title>E</title>
+<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M429,-455C429,-455 257,-455 257,-455 251,-455 245,-449 245,-443 245,-443 245,-431 245,-431 245,-425 251,-419 257,-419 257,-419 429,-419 429,-419 435,-419 441,-425 441,-431 441,-431 441,-443 441,-443 441,-449 435,-455 429,-455"/>
+<text text-anchor="middle" x="343" y="-433.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Retry configured location</text>
+</g>
+
+<g id="edge7" class="edge">
+<title>D&#45;&gt;E</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M343,-499.93C343,-488.45 343,-474.37 343,-462.55"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="345.52,-462.35 343,-455.15 340.48,-462.35 345.52,-462.35"/>
+</g>
+
+<g id="node8" class="node">
+<title>F</title>
+<polygon fill="#fef3c7" stroke="#b45309" stroke-width="1.3" points="343,-363 173,-331 343,-299 513,-331 343,-363"/>
+<text text-anchor="middle" x="343" y="-327.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Connection restored?</text>
+</g>
+
+<g id="edge8" class="edge">
+<title>E&#45;&gt;F</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M343,-418.83C343,-405.72 343,-387.15 343,-370.54"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="345.52,-370.28 343,-363.08 340.48,-370.28 345.52,-370.28"/>
+</g>
+
+<g id="node9" class="node">
+<title>G</title>
+<polygon fill="#fef3c7" stroke="#b45309" stroke-width="1.3" points="214,-254 35,-222 214,-190 393,-222 214,-254"/>
+<text text-anchor="middle" x="214" y="-218.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Retry budget remains?</text>
+</g>
+
+<g id="edge9" class="edge">
+<title>F&#45;&gt;G</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M312.43,-304.64C293.85,-289.23 270.02,-269.46 250.46,-253.24"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="251.95,-251.2 244.8,-248.55 248.73,-255.08 251.95,-251.2"/>
+<text text-anchor="middle" x="290" y="-274" font-family="DejaVu Sans" font-size="10.00" fill="#334155">No</text>
+</g>
+
+<g id="node11" class="node">
+<title>I</title>
+<path fill="#dcfce7" stroke="#15803d" stroke-width="1.3" d="M607.5,-245C607.5,-245 428.5,-245 428.5,-245 422.5,-245 416.5,-239 416.5,-233 416.5,-233 416.5,-211 416.5,-211 416.5,-205 422.5,-199 428.5,-199 428.5,-199 607.5,-199 607.5,-199 613.5,-199 619.5,-205 619.5,-211 619.5,-211 619.5,-233 619.5,-233 619.5,-239 613.5,-245 607.5,-245"/>
+<text text-anchor="middle" x="518" y="-225.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">If firewall enabled: restore</text>
+<text text-anchor="middle" x="518" y="-211.6" font-family="DejaVu Sans" font-size="13.00" fill="#14532d">policy and DNS</text>
+</g>
+
+<g id="edge13" class="edge">
+<title>F&#45;&gt;I</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M381.84,-306.25C409.64,-289.25 447.06,-266.38 475.63,-248.91"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="477.13,-250.94 481.96,-245.04 474.5,-246.64 477.13,-250.94"/>
+<text text-anchor="middle" x="444" y="-274" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Yes</text>
+</g>
+
+<g id="edge12" class="edge">
+<title>G&#45;&gt;X</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M147.9,-201.68C120.3,-189.99 90.99,-171.97 75,-145 60.49,-120.53 60.56,-105.5 75,-81 86.1,-62.16 105.21,-48.65 124.53,-39.15"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="125.64,-41.41 131.08,-36.08 123.5,-36.85 125.64,-41.41"/>
+<text text-anchor="middle" x="82" y="-110.5" font-family="DejaVu Sans" font-size="10.00" fill="#334155">No</text>
+</g>
+
+<g id="node10" class="node">
+<title>H</title>
+<path fill="#fef3c7" stroke="#b45309" stroke-width="1.3" d="M301.5,-136C301.5,-136 112.5,-136 112.5,-136 106.5,-136 100.5,-130 100.5,-124 100.5,-124 100.5,-102 100.5,-102 100.5,-96 106.5,-90 112.5,-90 112.5,-90 301.5,-90 301.5,-90 307.5,-90 313.5,-96 313.5,-102 313.5,-102 313.5,-124 313.5,-124 313.5,-130 307.5,-136 301.5,-136"/>
+<text text-anchor="middle" x="207" y="-116.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Backoff; retry or use fastest</text>
+<text text-anchor="middle" x="207" y="-102.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">selector</text>
+</g>
+
+<g id="edge10" class="edge">
+<title>G&#45;&gt;H</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M211.99,-190.34C211.03,-175.61 209.88,-158.05 208.93,-143.48"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="211.43,-143.19 208.45,-136.17 206.41,-143.52 211.43,-143.19"/>
+<text text-anchor="middle" x="219" y="-165" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Yes</text>
+</g>
+
+<g id="edge11" class="edge">
+<title>H&#45;&gt;F</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" stroke-dasharray="5,2" d="M286.06,-136.06C299.01,-139.3 312.34,-142.41 325,-145 392.34,-158.75 586.07,-137.98 631,-190 649.59,-211.53 648.36,-231.47 631,-254 608.31,-283.46 520.23,-303.8 447.38,-315.98"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="446.63,-313.55 439.93,-317.2 447.45,-318.52 446.63,-313.55"/>
+</g>
+
+<g id="node12" class="node">
+<title>J</title>
+<polygon fill="#fef3c7" stroke="#b45309" stroke-width="1.3" points="518,-145 337,-113 518,-81 699,-113 518,-145"/>
+<text text-anchor="middle" x="518" y="-109.6" font-family="DejaVu Sans" font-size="13.00" fill="#78350f">Recovery checks pass?</text>
+</g>
+
+<g id="edge14" class="edge">
+<title>I&#45;&gt;J</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M518,-198.83C518,-185.47 518,-168.08 518,-152.53"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="520.52,-152.27 518,-145.07 515.48,-152.27 520.52,-152.27"/>
+</g>
+
+<g id="edge15" class="edge">
+<title>J&#45;&gt;A</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" stroke-dasharray="5,2" d="M564.78,-136.88C591.95,-150.91 626.35,-169.98 655,-190 852.04,-327.72 936.09,-364.98 1018,-591 1056.68,-697.74 899.66,-765.81 803.66,-796.68"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="802.67,-794.35 796.57,-798.93 804.19,-799.15 802.67,-794.35"/>
+<text text-anchor="middle" x="979" y="-475" font-family="DejaVu Sans" font-size="10.00" fill="#334155">Yes</text>
+</g>
+
+<g id="edge16" class="edge">
+<title>J&#45;&gt;X</title>
+<path fill="none" stroke="#64748b" stroke-width="1.25" d="M450.22,-92.96C392,-76.6 308.63,-53.18 251.41,-37.1"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.25" points="251.83,-34.6 244.21,-35.08 250.46,-39.45 251.83,-34.6"/>
+<text text-anchor="middle" x="350" y="-56" font-family="DejaVu Sans" font-size="10.00" fill="#334155">No</text>
+</g>
+</g>
+</svg>

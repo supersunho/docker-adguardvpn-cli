@@ -1,0 +1,30 @@
+digraph G {
+graph [rankdir=TB, bgcolor="#f8fafc", pad="0.24", nodesep="0.32", ranksep="0.46", fontname="DejaVu Sans", fontsize=20, fontcolor="#243247", labelloc=t, label="DNS protection"];
+node [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=13, margin="0.20,0.12", penwidth=1.3];
+edge [fontname="DejaVu Sans", fontsize=10, color="#64748b", fontcolor="#334155", arrowsize=0.72, penwidth=1.25];
+A [label="Workload DNS request / TCP or\nUDP 53", shape=box, style="rounded,filled", fillcolor="#e2e8f0", color="#64748b", fontcolor="#1e293b"];
+B [label="nftables DNS redirect", shape=box, style="rounded,filled", fillcolor="#dcfce7", color="#15803d", fontcolor="#14532d"];
+C [label="Local DNS service", shape=box, style="rounded,filled", fillcolor="#dcfce7", color="#15803d", fontcolor="#14532d"];
+D [label="DoH configured?", shape=diamond, style="filled", fillcolor="#fef3c7", color="#b45309", fontcolor="#78350f"];
+E [label="HTTPS resolver with bootstrap\nIP", shape=box, style="rounded,filled", fillcolor="#e2e8f0", color="#64748b", fontcolor="#1e293b"];
+F [label="Configured TCP or UDP resolver\npath", shape=box, style="rounded,filled", fillcolor="#e2e8f0", color="#64748b", fontcolor="#1e293b"];
+G [label="VPN mode", shape=diamond, style="filled", fillcolor="#fef3c7", color="#b45309", fontcolor="#78350f"];
+H [label="HTTPS via tun0", shape=box, style="rounded,filled", fillcolor="#dcfce7", color="#15803d", fontcolor="#14532d"];
+I [label="HTTPS via loopback SOCKS5", shape=box, style="rounded,filled", fillcolor="#dcfce7", color="#15803d", fontcolor="#14532d"];
+J [label="DoH upstream", shape=box, style="rounded,filled", fillcolor="#dcfce7", color="#15803d", fontcolor="#14532d"];
+K [label="VPN-reachable DNS upstream", shape=box, style="rounded,filled", fillcolor="#e2e8f0", color="#64748b", fontcolor="#1e293b"];
+L [label="DNS response", shape=box, style="rounded,filled", fillcolor="#dcfce7", color="#15803d", fontcolor="#14532d"];
+A -> B [];
+B -> C [];
+C -> D [];
+D -> E [label="Yes"];
+D -> F [label="No"];
+E -> G [];
+G -> H [label="TUN"];
+G -> I [label="SOCKS"];
+H -> J [];
+I -> J [];
+F -> K [];
+J -> L [];
+K -> L [];
+}

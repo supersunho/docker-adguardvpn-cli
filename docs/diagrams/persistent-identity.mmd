@@ -1,0 +1,14 @@
+flowchart LR
+    A["Gateway before recreate"] -->|Save effective MAC| V[("Persistent data mount / identity/mac")]
+    V -->|Read and reapply| B["Replacement gateway"]
+    B --> C{"Effective MAC verified?"}
+    C -->|Yes| D["Continue startup"]
+    C -->|No| E["Exit 78 before OAuth"]
+    D --> F["Device approval may still be required"]
+    class V,D good
+    class C,F wait
+    class E bad
+    classDef good fill:#dcfce7,stroke:#15803d,color:#14532d
+    classDef bad fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d
+    classDef wait fill:#fef3c7,stroke:#b45309,color:#78350f
+    classDef neutral fill:#e2e8f0,stroke:#64748b,color:#1e293b

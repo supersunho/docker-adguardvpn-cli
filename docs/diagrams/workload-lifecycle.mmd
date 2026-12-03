@@ -1,0 +1,23 @@
+flowchart TD
+    A["Start gateway"] --> B["Bootstrap policy; admission closed"]
+    B --> C["Authenticate and connect VPN"]
+    C --> D["Apply policy; start local DNS listeners"]
+    D --> E{"Host admission passes?"}
+    E -->|No| F["Keep workload stopped"]
+    F -->|Recheck when ready| E
+    E -->|Yes| G["Start workload"]
+    G --> H["Check actual VPN egress and DNS"]
+    H --> I["Before gateway restart or recreate: stop workload"]
+    I --> J{"Gateway recreated?"}
+    J -->|Yes| N["Recreate gateway and wait for readiness"]
+    N --> K["Recreate workload with new namespace reference"]
+    J -->|No| M["Restart gateway; approve device if needed"]
+    K --> E
+    M --> E
+    class G,H good
+    class B,C,D,E,I,J,K,M,N wait
+    class F bad
+    classDef good fill:#dcfce7,stroke:#15803d,color:#14532d
+    classDef bad fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d
+    classDef wait fill:#fef3c7,stroke:#b45309,color:#78350f
+    classDef neutral fill:#e2e8f0,stroke:#64748b,color:#1e293b
