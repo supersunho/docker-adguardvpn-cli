@@ -92,15 +92,15 @@ Published releases include multi-architecture manifests for Linux `amd64`, `arm6
 
 ### UAT and platform status
 
-**Production release is on hold.** The local candidate built from `1e37d366b6` uses AdGuard VPN CLI `v1.8.3`. Follow the [User Acceptance Guide](USER-ACCEPTANCE-GUIDE.md) to test the candidate image for your platform.
+**Production release is on hold.** Pre-release `v2.1.1-beta.1` was built from `bc09ae49ee` with AdGuard VPN CLI `v1.8.3`. Follow the [User Acceptance Guide](USER-ACCEPTANCE-GUIDE.md) to test a candidate image for your platform.
 
-| Platform | Local build | Runtime evidence for this candidate |
+| Platform | Build | Runtime evidence |
 | --- | --- | --- |
 | `linux/arm64` | Passed | CLI and nftables smoke checks passed on ARM64. Pre-auth admission returned `70`. |
 | `linux/amd64` | Passed | CLI and nftables smoke checks passed under Docker Desktop emulation. Pre-auth admission returned `70`. |
-| `linux/arm/v7` | Passed | Live TUN IPv4 tests passed in Docker on an ARM64 host with AArch32 execution and in a 32-bit ARM QEMU guest using TAP. Both allowed workload admission, carried HTTPS through `tun0`, resolved DNS over UDP and TCP, and blocked direct workload HTTPS on `eth0`. |
+| `linux/arm/v7` | Passed | The published image digest `sha256:8121a2e43ec944198f5e75fb37a3c63172c7eceddba14d2b4a700673bbc0c0b0` passed live TUN IPv4 tests in Docker on an ARM64 host with AArch32 execution and in a 32-bit ARM QEMU guest using TAP. Both allowed workload admission, carried HTTPS through `tun0`, resolved DNS over UDP and TCP, and blocked direct workload HTTPS on `eth0`. |
 
-The three-platform CI build and testing on physical ARMv7 hardware are pending. The ARMv7 live tests above cover TUN IPv4. Restart or recreate may require browser device authorization. Pre-auth admission returns `70`.
+Testing on physical ARMv7 hardware is pending. The ARMv7 live tests above cover the published TUN IPv4 path. Restart or recreate may require browser device authorization. Pre-auth admission returns `70`.
 
 ### Persistence Options
 
