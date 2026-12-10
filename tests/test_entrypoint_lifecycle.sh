@@ -265,18 +265,588 @@ test_missing_log_does_not_start_tail() {
     fi
 }
 
-# Test 11: init.sh failures are captured before the entrypoint exits
+# Test 11: init.sh runs as a tracked child and its failure is captured
 test_init_failure_is_captured() {
     local entrypoint="${PROJECT_DIR}/scripts/docker-entrypoint.sh"
 
-    if grep -q -F 'if /opt/adguardvpn_cli/scripts/init.sh; then' "$entrypoint" && \
+    if grep -q -F 'run_init /opt/adguardvpn_cli/scripts/init.sh' "$entrypoint" && \
+       grep -q -F 'INIT_PID=$!' "$entrypoint" && \
+       grep -q -F "wait \"\$INIT_PID\"" "$entrypoint" && \
        grep -q 'INIT_EXIT_CODE=\$?' "$entrypoint"; then
-        echo "  PASS: VPN initialization failures are captured and reported"
+        echo "  PASS: VPN initialization runs as a tracked child and its failure is captured"
         PASS=$((PASS + 1))
     else
-        echo "  FAIL: set -e can bypass VPN initialization failure handling"
+        echo "  FAIL: VPN initialization is not tracked/wait-ed, so set -e can bypass failure handling"
         FAIL=$((FAIL + 1))
     fi
+}
+
+# Test 11b: shutdown stops and reaps the init child before the firewall teardown
+test_init_pid_cleanup_exists() {
+    local entrypoint="${PROJECT_DIR}/scripts/docker-entrypoint.sh"
+    local terminate_block call_line shutdown_line
+
+    terminate_block=$(sed -n '/^_terminate_init() {/,/^}/p' "$entrypoint" 2>/dev/null || true)
+    call_line=$(awk '/^_cleanup_and_exit\(\) \{/{in_fn=1} in_fn && /^    _terminate_init$/{print NR; exit}' "$entrypoint")
+    shutdown_line=$(awk '/^_cleanup_and_exit\(\) \{/{in_fn=1} in_fn && /fw_runtime_shutdown/{print NR; exit}' "$entrypoint")
+
+    if printf '%s' "$terminate_block" | grep -q -F "kill -TERM -- \"-\${init_pid}\"" && \
+       printf '%s' "$terminate_block" | grep -q -F "wait -n -p" && \
+       printf '%s' "$terminate_block" | grep -q -F "kill -KILL -- \"-\${init_pid}\"" && \
+       printf '%s' "$terminate_block" | grep -q -F "wait \"\${init_pid}\"" && \
+       [ -n "$call_line" ] && [ -n "$shutdown_line" ] && \
+       [ "$call_line" -lt "$shutdown_line" ]; then
+        echo "  PASS: shutdown reaps the init child (with a bounded escalation) before the firewall teardown"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: shutdown does not stop the init child before the firewall teardown"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+# Test 11c: a TERM during the init wait runs the trap promptly and stops init
+#
+# With a foreground `init.sh`, Bash defers the trap until the child exits, so
+# `docker stop` during OAuth could only SIGKILL PID 1. This runner waits on the
+# tracked child and must handle TERM immediately.
+test_init_wait_keeps_term_trap_live() {
+    local test_dir runner out runner_pid waited
+    test_dir=$(mktemp -d)
+
+    cat > "${test_dir}/init_stub.sh" << STUB
+#!/bin/bash
+trap 'kill "\$SLEEP_PID" 2>/dev/null || true; printf "INIT_CHILD_TERM\\n"; exit 143' TERM
+printf 'ready\\n' > "${test_dir}/ready"
+sleep 30 &
+SLEEP_PID=\$!
+wait "\$SLEEP_PID"
+STUB
+    chmod +x "${test_dir}/init_stub.sh"
+
+    cat > "${test_dir}/runner.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+source <(sed -n '/^_terminate_init() {/,/^}/p; /^run_init() {/,/^}/p' "${PROJECT_DIR}/scripts/docker-entrypoint.sh")
+_cleanup() { _terminate_init; }
+trap 'printf "ENTRY_TRAP\n"; _cleanup; exit 0' TERM
+INIT_EXIT_CODE=0
+run_init "${test_dir}/init_stub.sh" || INIT_EXIT_CODE=\$?
+printf 'INIT_EXIT_CODE=%s\n' "\$INIT_EXIT_CODE"
+RUNNER
+    chmod +x "${test_dir}/runner.sh"
+    out="${test_dir}/out.log"
+
+    bash "${test_dir}/runner.sh" > "$out" 2>&1 &
+    runner_pid=$!
+
+    # The stub starts only after the runner installed its TERM trap, so wait
+    # for it instead of racing a fixed startup sleep.
+    waited=0
+    while [ ! -f "${test_dir}/ready" ] && [ "$waited" -lt 50 ]; do
+        /bin/sleep 0.1
+        waited=$((waited + 1))
+    done
+    kill -TERM "$runner_pid" 2>/dev/null || true
+
+    waited=0
+    while kill -0 "$runner_pid" 2>/dev/null && [ "$waited" -lt 80 ]; do
+        /bin/sleep 0.1
+        waited=$((waited + 1))
+    done
+
+    if kill -0 "$runner_pid" 2>/dev/null; then
+        kill -KILL "$runner_pid" 2>/dev/null || true
+        wait "$runner_pid" 2>/dev/null || true
+        echo "  FAIL: TERM trap was deferred while init.sh was waited on"
+        echo "   Output: $(cat "$out" 2>/dev/null || true)"
+        FAIL=$((FAIL + 1))
+    elif grep -q '^ENTRY_TRAP$' "$out" && grep -q '^INIT_CHILD_TERM$' "$out"; then
+        echo "  PASS: TERM during the init wait runs the trap and stops the init child"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: TERM during the init wait did not stop the init child"
+        echo "   Output: $(cat "$out" 2>/dev/null || true)"
+        FAIL=$((FAIL + 1))
+    fi
+
+    wait "$runner_pid" 2>/dev/null || true
+    rm -rf "$test_dir"
+}
+
+# Test 11d: the init exit code is propagated to INIT_EXIT_CODE
+test_init_exit_code_is_propagated() {
+    local test_dir rc=0 output
+    test_dir=$(mktemp -d)
+
+    printf '%s\n' '#!/bin/bash' 'exit 7' > "${test_dir}/init_fail.sh"
+    chmod +x "${test_dir}/init_fail.sh"
+
+    cat > "${test_dir}/runner.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+source <(sed -n '/^run_init() {/,/^}/p' "${PROJECT_DIR}/scripts/docker-entrypoint.sh")
+INIT_EXIT_CODE=0
+run_init "${test_dir}/init_fail.sh" || INIT_EXIT_CODE=\$?
+printf 'INIT_EXIT_CODE=%s\n' "\$INIT_EXIT_CODE"
+RUNNER
+    chmod +x "${test_dir}/runner.sh"
+
+    if output=$(bash "${test_dir}/runner.sh" 2>&1); then :; else rc=$?; fi
+    rm -rf "$test_dir"
+
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q '^INIT_EXIT_CODE=7$'; then
+        echo "  PASS: init.sh failure code is captured (7)"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: init.sh failure code was not captured"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+# Test 11e: a forced stop reaches the initializer's descendants, not just init
+#
+# init runs as its own process-group leader (run_init) and a CLI/login child
+# may ignore TERM. The KILL escalation must signal the whole group, otherwise
+# the child keeps running beside the firewall teardown.
+test_init_force_kill_reaches_descendants() {
+    local test_dir out runner_pid waited grandchild grandchild_alive
+    test_dir=$(mktemp -d)
+    local gc_file="${test_dir}/grandchild.pid"
+    out="${test_dir}/out.log"
+
+    cat > "${test_dir}/init_stub.sh" << STUB
+#!/bin/bash
+trap '' TERM
+bash -c 'trap "" TERM; exec sleep 300' &
+echo \$! > "${gc_file}"
+wait \$!
+STUB
+    chmod +x "${test_dir}/init_stub.sh"
+
+    cat > "${test_dir}/runner.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+source <(sed -n '/^_terminate_init() {/,/^}/p; /^run_init() {/,/^}/p' "${PROJECT_DIR}/scripts/docker-entrypoint.sh")
+log() { :; }
+trap '_terminate_init; printf "CLEANED\n"; exit 0' TERM
+run_init "${test_dir}/init_stub.sh" || true
+printf "INIT_RETURNED\n"
+RUNNER
+    chmod +x "${test_dir}/runner.sh"
+
+    bash "${test_dir}/runner.sh" > "$out" 2>&1 &
+    runner_pid=$!
+
+    waited=0
+    while [ ! -s "$gc_file" ] && [ "$waited" -lt 50 ]; do
+        /bin/sleep 0.1
+        waited=$((waited + 1))
+    done
+    grandchild=$(cat "$gc_file" 2>/dev/null || true)
+
+    if [ -z "$grandchild" ]; then
+        echo "  FAIL: init stub never started its grandchild"
+        FAIL=$((FAIL + 1))
+        kill -KILL "$runner_pid" 2>/dev/null || true
+        wait "$runner_pid" 2>/dev/null || true
+        rm -rf "$test_dir"
+        return
+    fi
+
+    kill -TERM "$runner_pid" 2>/dev/null || true
+
+    # _terminate_init escalates after 5s; allow the full window plus margin.
+    waited=0
+    while kill -0 "$runner_pid" 2>/dev/null && [ "$waited" -lt 100 ]; do
+        /bin/sleep 0.1
+        waited=$((waited + 1))
+    done
+
+    grandchild_alive=false
+    waited=0
+    while :; do
+        if kill -0 "$grandchild" 2>/dev/null; then
+            grandchild_alive=true
+            if [ "$waited" -ge 20 ]; then
+                break
+            fi
+            /bin/sleep 0.1
+            waited=$((waited + 1))
+        else
+            grandchild_alive=false
+            break
+        fi
+    done
+
+    if grep -q '^CLEANED$' "$out" && [ "$grandchild_alive" = false ]; then
+        echo "  PASS: forced stop kills the initializer's descendants (grandchild gone)"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: a descendant survived the forced stop (alive=${grandchild_alive})"
+        echo "   Output: $(cat "$out" 2>/dev/null || true)"
+        FAIL=$((FAIL + 1))
+    fi
+
+    if [ "$grandchild_alive" = true ]; then
+        kill -KILL "$grandchild" 2>/dev/null || true
+    fi
+    kill -KILL "$runner_pid" 2>/dev/null || true
+    wait "$runner_pid" 2>/dev/null || true
+    rm -rf "$test_dir"
+}
+
+# Test 11f: an unconfirmed quarantine never ends in a clean PID 1 exit
+#
+# fw_runtime_shutdown returns non-zero when the minimal drop policy or the DNS
+# listeners could not be confirmed. The shutdown path must surface that while
+# preserving an already non-zero exit code.
+test_shutdown_propagates_unconfirmed_quarantine() {
+    local test_dir rc=0 output
+    test_dir=$(mktemp -d)
+
+    cat > "${test_dir}/runner.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+source <(sed -n '/^_terminate_init() {/,/^}/p; /^_cleanup_and_exit() {/,/^}/p' "${PROJECT_DIR}/scripts/docker-entrypoint.sh")
+fw_runtime_shutdown() { return "\${FW_RC}"; }
+log() { printf 'LOG:%s:%s\n' "\$1" "\$2"; }
+INIT_PID=""
+_cleanup_and_exit "\${REQUESTED_RC}"
+RUNNER
+    chmod +x "${test_dir}/runner.sh"
+
+    local unconfirmed_rc=0 requested_rc=0 clean_rc=0
+    output=$(FW_RC=1 REQUESTED_RC=0 bash "${test_dir}/runner.sh" 2>&1) || unconfirmed_rc=$?
+    FW_RC=1 REQUESTED_RC=3 bash "${test_dir}/runner.sh" >/dev/null 2>&1 || requested_rc=$?
+    FW_RC=0 REQUESTED_RC=0 bash "${test_dir}/runner.sh" >/dev/null 2>&1 || clean_rc=$?
+    rm -rf "$test_dir"
+
+    if [ "$unconfirmed_rc" -eq 1 ] && \
+       printf '%s\n' "$output" | grep -q 'could not confirm quarantine' && \
+       [ "$requested_rc" -eq 3 ] && [ "$clean_rc" -eq 0 ]; then
+        echo "  PASS: unconfirmed quarantine exits non-zero (1) and preserves an existing code (3)"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: unconfirmed quarantine exit codes are wrong (unconfirmed=${unconfirmed_rc} requested=${requested_rc} clean=${clean_rc})"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+# GNU timeout is what the CLI deadline shim relies on. A macOS host without
+# coreutils may skip; on any other platform the requirement is a failure, not
+# a silent skip.
+_require_gnu_timeout() {
+    local version="" os_name
+    os_name=$(uname -s 2>/dev/null || echo unknown)
+    version=$(timeout --version 2>&1 || true)
+
+    if command -v timeout >/dev/null 2>&1 && printf '%s' "$version" | grep -q 'GNU'; then
+        return 0
+    fi
+    if [ "$os_name" = "Darwin" ]; then
+        echo "  SKIP: GNU timeout is not available on macOS"
+        PASS=$((PASS + 1))
+        return 1
+    fi
+    echo "  FAIL: GNU timeout is required on ${os_name} (the CLI deadline shim depends on it)"
+    FAIL=$((FAIL + 1))
+    return 1
+}
+
+# The real rc_cli_run CLI dies with the init group
+#
+# rc_cli_run runs the CLI under GNU timeout, which moves the CLI into its own
+# process group. init.sh records that group so the stop path can signal it in
+# addition to init's group. This test drives the real rc_cli_run through that
+# wrapper; both the init stub and the CLI ignore TERM, so only the 5s group
+# KILL can end them.
+test_rc_cli_run_cli_stops_with_init_group() {
+    local test_dir out runner_pid waited cli_pid cli_alive data_dir
+    test_dir=$(mktemp -d)
+
+    if ! _require_gnu_timeout; then
+        rm -rf "$test_dir"
+        return
+    fi
+
+    out="${test_dir}/out.log"
+    data_dir="${test_dir}/data"
+    mkdir -p "$data_dir" "${test_dir}/bin"
+    local cli_pid_file="${test_dir}/cli.pid"
+    local shim_file="${test_dir}/cli_timeout_shim.sh"
+    # A real file, not a process substitution: the init runner is started as a
+    # process-group leader by run_init, where a sourced <(sed ...) can stay
+    # empty on some hosts.
+    sed -n '/^_cli_group_file() {/,/^}/p; /^_cli_timeout_with_group() {/,/^}/p; /^_install_cli_timeout_wrapper() {/,/^}/p' \
+        "${PROJECT_DIR}/scripts/init.sh" > "$shim_file"
+
+    cat > "${test_dir}/bin/adguardvpn-cli" << STUB
+#!/bin/bash
+trap '' TERM
+printf '%s\n' "\$\$" > "${cli_pid_file}"
+while :; do
+    sleep 1 &
+    wait \$! 2>/dev/null || true
+done
+STUB
+    chmod +x "${test_dir}/bin/adguardvpn-cli"
+
+    cat > "${test_dir}/init_runner.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+export PATH="${test_dir}/bin:\${PATH}"
+export DATA_DIR="${data_dir}"
+trap '' TERM
+source "${PROJECT_DIR}/scripts/lib/reconnect.sh"
+source "${shim_file}"
+_install_cli_timeout_wrapper
+rc_cli_run 120 status || true
+# Stay alive past the TERM phase so only the KILL escalation ends this process.
+while :; do
+    sleep 1 &
+    wait \$! 2>/dev/null || true
+done
+RUNNER
+    chmod +x "${test_dir}/init_runner.sh"
+
+    cat > "${test_dir}/harness.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+export DATA_DIR="${data_dir}"
+source <(sed -n '/^_terminate_init() {/,/^}/p; /^run_init() {/,/^}/p' "${PROJECT_DIR}/scripts/docker-entrypoint.sh")
+log() { :; }
+trap '_terminate_init; printf "CLEANED\n"; exit 0' TERM
+run_init "${test_dir}/init_runner.sh" || true
+printf "INIT_RETURNED\n"
+RUNNER
+    chmod +x "${test_dir}/harness.sh"
+
+    bash "${test_dir}/harness.sh" > "$out" 2>&1 &
+    runner_pid=$!
+
+    waited=0
+    while [ ! -s "$cli_pid_file" ] && [ "$waited" -lt 100 ]; do
+        /bin/sleep 0.1
+        waited=$((waited + 1))
+    done
+    cli_pid=$(cat "$cli_pid_file" 2>/dev/null || true)
+
+    if [ -z "$cli_pid" ]; then
+        echo "  FAIL: rc_cli_run never started the CLI stub"
+        echo "   Output: $(cat "$out" 2>/dev/null || true)"
+        FAIL=$((FAIL + 1))
+        kill -KILL "$runner_pid" 2>/dev/null || true
+        wait "$runner_pid" 2>/dev/null || true
+        rm -rf "$test_dir"
+        return
+    fi
+
+    kill -TERM "$runner_pid" 2>/dev/null || true
+
+    waited=0
+    while kill -0 "$runner_pid" 2>/dev/null && [ "$waited" -lt 120 ]; do
+        /bin/sleep 0.1
+        waited=$((waited + 1))
+    done
+
+    cli_alive=false
+    waited=0
+    while :; do
+        if kill -0 "$cli_pid" 2>/dev/null; then
+            cli_alive=true
+            if [ "$waited" -ge 20 ]; then
+                break
+            fi
+            /bin/sleep 0.1
+            waited=$((waited + 1))
+        else
+            cli_alive=false
+            break
+        fi
+    done
+
+    if grep -q '^CLEANED$' "$out" && [ "$cli_alive" = false ]; then
+        echo "  PASS: the real rc_cli_run CLI dies with the init group"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: the rc_cli_run CLI survived the init-group stop (alive=${cli_alive})"
+        echo "   Output: $(cat "$out" 2>/dev/null || true)"
+        FAIL=$((FAIL + 1))
+    fi
+
+    if [ "$cli_alive" = true ]; then
+        kill -KILL "$cli_pid" 2>/dev/null || true
+    fi
+    kill -KILL "$runner_pid" 2>/dev/null || true
+    wait "$runner_pid" 2>/dev/null || true
+    rm -rf "$test_dir"
+}
+
+# The CLI's own deadline collects the CLI's descendants
+#
+# GNU timeout moves itself into a new process group, so its deadline TERM/KILL
+# reaches the CLI and the CLI's children. The wrapper must keep that property
+# while making the group visible to the stop path.
+test_rc_cli_run_deadline_collects_cli_descendants() {
+    local test_dir rc=0 output gc_pid gc_alive waited
+    test_dir=$(mktemp -d)
+
+    if ! _require_gnu_timeout; then
+        rm -rf "$test_dir"
+        return
+    fi
+
+    local gc_file="${test_dir}/grandchild.pid"
+    local shim_file="${test_dir}/cli_timeout_shim.sh"
+    mkdir -p "${test_dir}/bin" "${test_dir}/data"
+    sed -n '/^_cli_group_file() {/,/^}/p; /^_cli_timeout_with_group() {/,/^}/p; /^_install_cli_timeout_wrapper() {/,/^}/p' \
+        "${PROJECT_DIR}/scripts/init.sh" > "$shim_file"
+
+    cat > "${test_dir}/bin/adguardvpn-cli" << STUB
+#!/bin/bash
+trap '' TERM
+bash -c 'trap "" TERM; exec sleep 120' &
+printf '%s\n' "\$!" > "${gc_file}"
+sleep 120
+STUB
+    chmod +x "${test_dir}/bin/adguardvpn-cli"
+
+    cat > "${test_dir}/runner.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+export PATH="${test_dir}/bin:\${PATH}"
+export DATA_DIR="${test_dir}/data"
+source "${PROJECT_DIR}/scripts/lib/reconnect.sh"
+source "${shim_file}"
+_install_cli_timeout_wrapper
+rc=0
+rc_cli_run 1 status || rc=\$?
+printf 'RC=%s\n' "\$rc"
+RUNNER
+    chmod +x "${test_dir}/runner.sh"
+
+    if output=$(bash "${test_dir}/runner.sh" 2>&1); then :; else rc=$?; fi
+    gc_pid=$(cat "$gc_file" 2>/dev/null || true)
+
+    if [ -z "$gc_pid" ]; then
+        echo "  FAIL: the CLI stub never started its grandchild"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+        rm -rf "$test_dir"
+        return
+    fi
+
+    # GNU timeout sends TERM at 1s and KILL at +RC_KILL_AFTER (2s).
+    gc_alive=false
+    waited=0
+    while :; do
+        if kill -0 "$gc_pid" 2>/dev/null; then
+            gc_alive=true
+            if [ "$waited" -ge 20 ]; then
+                break
+            fi
+            /bin/sleep 0.1
+            waited=$((waited + 1))
+        else
+            gc_alive=false
+            break
+        fi
+    done
+
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q '^RC=[1-9]' && \
+       [ "$gc_alive" = false ]; then
+        echo "  PASS: the CLI deadline collects the CLI's descendants"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: a CLI descendant survived its own deadline (alive=${gc_alive})"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    fi
+
+    if [ "$gc_alive" = true ]; then
+        kill -KILL "$gc_pid" 2>/dev/null || true
+    fi
+    rm -rf "$test_dir"
+}
+
+# A DNS-upstream failure still installs the minimal drop policy
+#
+# The bootstrap used to short-circuit on a DNS-preparation failure, before
+# fw_runtime_bootstrap could install the quarantine. Every startup failure must
+# pass through the drop policy.
+test_dns_failure_still_installs_drop_policy() {
+    local test_dir rc=0 output store
+    test_dir=$(mktemp -d)
+    store="${test_dir}/nft-store"
+    mkdir -p "${test_dir}/home/.local/share/adguardvpn-cli" "${test_dir}/state"
+    # A readable but empty upstream file makes fw_runtime_dns_upstreams fail
+    # deterministically, without depending on /etc/resolv.conf.
+    : > "${test_dir}/home/.local/share/adguardvpn-cli/firewall-dns.upstream"
+
+    # The nft stub store is the live kernel table, as in the firewall tests.
+    cat > "${test_dir}/nft" << 'STUB'
+#!/bin/bash
+set -uo pipefail
+STORE="${STUB_STORE:-/tmp/nonexistent}"
+cmd="$1"
+[ "$cmd" = "-s" ] && cmd="$2"
+case "$cmd" in
+    -c) exit 0 ;;
+    -f)
+        tmp="${STORE}.tmp.$$"
+        : > "$tmp"
+        while IFS= read -r line; do
+            case "$line" in
+                "delete table inet "*) : > "$tmp" ;;
+                *) printf '%s\n' "$line" >> "$tmp" ;;
+            esac
+        done
+        mv -f "$tmp" "$STORE"
+        exit 0 ;;
+    list) [ -f "$STORE" ] || exit 1; cat "$STORE"; exit 0 ;;
+    delete) rm -f "$STORE"; exit 0 ;;
+esac
+exit 0
+STUB
+    chmod +x "${test_dir}/nft"
+
+    cat > "${test_dir}/runner.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+export HOME="${test_dir}/home"
+export ADGUARD_SHOW_LOG=false
+export ADGUARD_PREVENTIVE_FIREWALL=true
+export ADGUARD_USE_CUSTOM_DNS=false
+export ADGUARD_FIREWALL_DOH=""
+export ADGUARD_CONNECTION_TYPE=TUN
+export FW_APPLY_NFT="${test_dir}/nft"
+export FW_APPLY_STATE_DIR="${test_dir}/state"
+export STUB_STORE="${store}"
+source "${PROJECT_DIR}/scripts/utils.sh"
+# Production bootstrap block, including the DNS-preparation failure path.
+source <(sed -n '/^# Both modes start in quarantine/,/^fi\$/p' "${PROJECT_DIR}/scripts/docker-entrypoint.sh")
+printf 'REACHED_AFTER_BLOCK\n'
+RUNNER
+    chmod +x "${test_dir}/runner.sh"
+
+    if output=$(bash "${test_dir}/runner.sh" 2>&1); then :; else rc=$?; fi
+
+    local dropped=0
+    if [ -f "$store" ] && grep -q 'policy drop;' "$store"; then
+        dropped=1
+    fi
+
+    if [ "$rc" -eq 78 ] && [ "$dropped" -eq 1 ]; then
+        echo "  PASS: DNS-upstream failure exits 78 with the minimal drop policy installed"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: DNS-upstream failure did not install the drop policy (rc=${rc} dropped=${dropped})"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    fi
+    rm -rf "$test_dir"
 }
 
 # =============================================================================
@@ -577,6 +1147,22 @@ test_missing_log_does_not_start_tail
 echo ""
 test_init_failure_is_captured
 echo ""
+test_init_pid_cleanup_exists
+echo ""
+test_init_wait_keeps_term_trap_live
+echo ""
+test_init_exit_code_is_propagated
+echo ""
+test_init_force_kill_reaches_descendants
+echo ""
+test_shutdown_propagates_unconfirmed_quarantine
+echo ""
+test_rc_cli_run_cli_stops_with_init_group
+echo ""
+test_rc_cli_run_deadline_collects_cli_descendants
+echo ""
+test_dns_failure_still_installs_drop_policy
+echo ""
 test_supervise_stays_alive_on_ok
 echo ""
 test_supervise_exits_on_fail
@@ -816,7 +1402,7 @@ test_entrypoint_ordering_invariant() {
     # shellcheck disable=SC2016
     local anchor_ip='# Pre-VPN IP detection (for kill switch)'
     # shellcheck disable=SC2016
-    local anchor_init='if /opt/adguardvpn_cli/scripts/init.sh'
+    local anchor_init='run_init /opt/adguardvpn_cli/scripts/init.sh'
     local line_data_dir line_apply line_tun line_ip line_init
     line_data_dir=$(grep -nF "$anchor_data_dir" "$entrypoint" | head -1 | cut -d: -f1)
     line_apply=$(grep -nF "$anchor_apply" "$entrypoint" | head -1 | cut -d: -f1)

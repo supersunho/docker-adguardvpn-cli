@@ -16,9 +16,72 @@ setup_traps
 # Signal handling
 # =============================================================================
 
+# Stop the tracked VPN initializer and reap it.  init.sh runs in its own
+# process group (see run_init) and the login CLI, the log tail and any other
+# direct descendant inherit that group.  A CLI run under GNU timeout lives in
+# timeout's own group instead; init.sh records that group in
+# DATA_DIR/.cli-group.<init pid>, so both groups are signalled here.  The reap
+# is bounded: a foreground command inside init.sh can defer its own TERM trap,
+# and it must not consume the whole stop grace.
+_terminate_init() {
+    [ -n "${INIT_PID:-}" ] || return 0
+
+    local init_pid="${INIT_PID}"
+    local completed_pid=""
+    local cli_group="" cli_group_file=""
+
+    if [ -n "${DATA_DIR:-}" ] && [ -r "${DATA_DIR}/.cli-group.${init_pid}" ]; then
+        cli_group_file="${DATA_DIR}/.cli-group.${init_pid}"
+        cli_group="$(cat "$cli_group_file" 2>/dev/null || true)"
+        case "$cli_group" in
+            ''|*[!0-9]*) cli_group="" ;;
+        esac
+    fi
+
+    # Group signal first; the single-PID fallback only applies when the
+    # initializer is not a group leader (no group with this id).
+    kill -TERM -- "-${init_pid}" 2>/dev/null || kill -TERM "${init_pid}" 2>/dev/null || true
+    if [ -n "$cli_group" ]; then
+        kill -TERM -- "-${cli_group}" 2>/dev/null || kill -TERM "${cli_group}" 2>/dev/null || true
+    fi
+
+    # 5s escalation watchdog; both children are released as soon as one wins.
+    sleep 5 &
+    local watchdog_pid=$!
+
+    set +e
+    wait -n -p completed_pid "${init_pid}" "${watchdog_pid}"
+    set -e
+
+    if [ "${completed_pid}" = "${watchdog_pid}" ]; then
+        log WARN "VPN initializer did not exit within 5s — stopping its process groups"
+        kill -KILL -- "-${init_pid}" 2>/dev/null || kill -KILL "${init_pid}" 2>/dev/null || true
+        if [ -n "$cli_group" ]; then
+            kill -KILL -- "-${cli_group}" 2>/dev/null || kill -KILL "${cli_group}" 2>/dev/null || true
+        fi
+        wait "${init_pid}" 2>/dev/null || true
+    else
+        # init is gone; force-stop any descendant that outlived it before the
+        # firewall teardown starts.
+        kill -KILL -- "-${init_pid}" 2>/dev/null || true
+        if [ -n "$cli_group" ]; then
+            kill -KILL -- "-${cli_group}" 2>/dev/null || true
+        fi
+        kill "${watchdog_pid}" 2>/dev/null || true
+        wait "${watchdog_pid}" 2>/dev/null || true
+    fi
+
+    [ -n "$cli_group_file" ] && rm -f "$cli_group_file"
+    INIT_PID=""
+}
+
 _cleanup_and_exit() {
     local exit_code="${1:-0}"
     log INFO "Shutting down..."
+
+    # The initializer runs first: it owns the OAuth wait (up to
+    # ADGUARD_AUTH_TIMEOUT) and must be stopped before the firewall teardown.
+    _terminate_init
 
     if [ -n "${TAIL_PID:-}" ]; then
         kill "${TAIL_PID}" 2>/dev/null || true
@@ -35,7 +98,15 @@ _cleanup_and_exit() {
         wait "${SUPERVISE_PID}" 2>/dev/null || true
     fi
 
-    fw_runtime_shutdown || log ERROR "Firewall shutdown could not confirm quarantine"
+    # fw_runtime_shutdown returns non-zero when the minimal drop policy or the
+    # DNS listeners could not be confirmed.  A clean exit must never hide an
+    # unconfirmed quarantine: keep an existing failure code and otherwise fail.
+    if ! fw_runtime_shutdown; then
+        log ERROR "Firewall shutdown could not confirm quarantine"
+        if [ "$exit_code" -eq 0 ]; then
+            exit_code=1
+        fi
+    fi
     exit "$exit_code"
 }
 
@@ -212,8 +283,17 @@ LOG_FILE="${DATA_DIR}/app.log"
 
 # =============================================================================
 # Both modes start in quarantine before baseline detection or OAuth.
+# Every startup failure below must pass through the minimal drop policy:
+# fw_runtime_bootstrap installs it (and installs it again when the state store
+# cannot be prepared), so a failure that happens earlier must still call it.
 if fw_mode_enabled; then
-    if ! fw_runtime_dns_upstreams || ! fw_runtime_bootstrap; then
+    if ! fw_runtime_dns_upstreams; then
+        log_force ERROR "Could not prepare the DNS upstreams for the preventive firewall"
+        fw_runtime_bootstrap || \
+            log_force ERROR "Could not install the minimal drop policy before failing startup — the host must stop the workloads that share this network namespace"
+        exit 78
+    fi
+    if ! fw_runtime_bootstrap; then
         log_force ERROR "Preventive firewall bootstrap failed"
         exit 78
     fi
@@ -255,12 +335,42 @@ fi
 # VPN Initialization
 # =============================================================================
 
+# Launch init.sh as a tracked background child and wait for it.
+#
+# Bash defers a TERM/INT trap until a *foreground* command finishes.  Running
+# init.sh in the foreground therefore kept PID 1's shutdown handler from firing
+# for the whole OAuth wait (ADGUARD_AUTH_TIMEOUT, 900s by default): `docker
+# stop` hit the 10s grace and SIGKILLed the container before the firewall
+# teardown could run.  INIT_PID follows the same track-and-reap convention as
+# SUPERVISE_PID/KILL_PID/TAIL_PID.
+#
+# Job control is enabled only around the fork so the initializer becomes its
+# own process-group leader (INIT_PID is the group id).  Its descendants keep
+# that group, which lets _terminate_init signal the CLI/login/tail together
+# instead of leaving orphans beside the firewall teardown.
+run_init() {
+    local init_script="$1"
+    local rc=0
+
+    INIT_PID=""
+    set -m
+    "$init_script" &
+    INIT_PID=$!
+    set +m
+
+    if wait "$INIT_PID"; then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    INIT_PID=""
+    return "$rc"
+}
+
 log INFO "Starting VPN connection..."
-if /opt/adguardvpn_cli/scripts/init.sh; then
-    INIT_EXIT_CODE=0
-else
-    INIT_EXIT_CODE=$?
-fi
+INIT_EXIT_CODE=0
+run_init /opt/adguardvpn_cli/scripts/init.sh || INIT_EXIT_CODE=$?
 
 if [ "$INIT_EXIT_CODE" -ne 0 ]; then
     log ERROR "VPN initialization failed (exit code: ${INIT_EXIT_CODE})"
