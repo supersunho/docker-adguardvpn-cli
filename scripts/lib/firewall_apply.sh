@@ -43,6 +43,10 @@ _fw_apply_nft() { printf '%s' "${FW_APPLY_NFT:-nft}"; }
 # reach netlink" from "this kernel cannot enforce socket cgroupv2".
 FW_APPLY_LAST_ERROR_CLASS="${FW_APPLY_LAST_ERROR_CLASS:-}"
 
+# Non-zero while the commit-boundary recovery is repairing the live table.  It
+# keeps recovery non-recursive when the isolation install itself fails.
+_FW_APPLY_RECOVERING="${_FW_APPLY_RECOVERING:-0}"
+
 # _fw_apply_log — route messages through log() when available.
 _fw_apply_log() {
     if declare -F log >/dev/null 2>&1; then
@@ -474,9 +478,507 @@ _fw_apply_publish_pair() {
     return 0
 }
 
+# ---------------------------------------------------------------------------
+# Commit boundary
+# ---------------------------------------------------------------------------
+#
+# fw_apply_install, fw_apply_verify and fw_apply_rollback cross a commit
+# boundary when `nft -f` accepts the batch: from that instant the live table is
+# whatever the kernel built, and a later failure (hashing the counter-free dump,
+# building or publishing the generation record, re-checking the rollback hash)
+# can no longer be undone by returning an error.  A caller that only saw the
+# return code would keep running with a live policy and a state record that
+# disagree -- the "applied but not recorded" window this layer must never leave
+# behind.
+#
+# The contract for every post-commit failure is therefore explicit:
+#
+#   1. restore — reinstall the last-known-safe generation when one is eligible
+#      (fw_apply_rollback).  The live table is then the verified previous
+#      policy again and the existing last-safe record already describes it.
+#   2. isolate — when no eligible safe generation exists, or the restore itself
+#      fails, atomically replace the table with the verified minimal isolation
+#      policy (fw_apply_install_isolation).  Isolation is recorded as a
+#      candidate and never promoted to last-known-safe: it is the emergency
+#      floor, not a service generation, so readiness stays closed until a real
+#      mode generation is installed and verified again.
+#   3. report — when neither succeeds, state at ERROR that the live table is
+#      unconfirmed and that the host must stop the workloads sharing this
+#      network namespace.
+#
+# The operation still returns failure in every one of those cases: it failed
+# even though the live policy was repaired.
+#
+# fw_apply_verify deliberately stays outside this recovery.  It only promotes
+# metadata for a table it has just hash-verified, so a failed promotion leaves
+# the verified (never weaker) generation live, admission closed by the missing
+# safe record and the candidate intact for inspection.  Reverting a verified
+# generation there would widen the window instead of closing it.
+
+# _fw_apply_isolation_batch — print the minimal isolation batch.  The owned
+# chain is rendered with `policy drop`, so these four rules are the entire
+# allow set: the trusted gateway cgroup may use the loopback namespace (DNS
+# proxy, daemon IPC, reverse-NATed replies) and nothing else may leave the
+# container.  The batch is a fixed, self-contained constant on purpose:
+# isolation must not depend on the mode/endpoint context that just failed, and
+# it must be strictly narrower than every service policy so recovery can never
+# downgrade protection.
+_fw_apply_isolation_batch() {
+    printf '%s\n' \
+        "id=isolation-lo-tcp-v4 class=loopback-service proto=tcp family=ipv4 dst=any ports=any iface=loopback identity=control-cgroup stage=BOOTSTRAP guard=service-scope conntrack=none" \
+        "id=isolation-lo-udp-v4 class=loopback-service proto=udp family=ipv4 dst=any ports=any iface=loopback identity=control-cgroup stage=BOOTSTRAP guard=service-scope conntrack=none" \
+        "id=isolation-lo-tcp-v6 class=loopback-service proto=tcp family=ipv6 dst=any ports=any iface=loopback identity=control-cgroup stage=BOOTSTRAP guard=service-scope conntrack=none" \
+        "id=isolation-lo-udp-v6 class=loopback-service proto=udp family=ipv6 dst=any ports=any iface=loopback identity=control-cgroup stage=BOOTSTRAP guard=service-scope conntrack=none"
+}
+
+# ---------------------------------------------------------------------------
+# Minimal isolation variants
+# ---------------------------------------------------------------------------
+#
+# The minimal isolation policy has two renderings.  `cgroup` is the default and
+# keeps the same identity boundary as a service generation: only the trusted
+# gateway cgroup may use the loopback namespace.  `cgroup-free` removes the
+# `socket cgroupv2` predicate and keeps the `oifname "lo"` match, so a kernel
+# that cannot evaluate the socket expression can still be put behind a
+# `policy drop` chain.  The fallback is strictly narrower than any service
+# policy and is installed only when the kernel proves it cannot evaluate the
+# cgroup selector; it is never used for a service generation (the mode gate
+# keeps refusing those, so admission never opens on such a kernel).
+
+# FW_APPLY_SOCKET_CGROUP — memoized probe: "" not probed, 1 supported,
+# 0 unsupported.  Kernel capabilities are fixed for the life of the container,
+# so the probe runs at most once per process.  Tests may pre-set it to skip the
+# probe (unset it to probe again).
+FW_APPLY_SOCKET_CGROUP="${FW_APPLY_SOCKET_CGROUP:-}"
+
+# fw_apply_socket_cgroup_supported — true when nft(8) can evaluate
+# `socket cgroupv2` on this kernel.  The probe is the preflight expression
+# itself, so the mode gate and the isolation fallback can never disagree about
+# what "supported" means.  A privilege failure is not evidence about the
+# kernel: it is never cached as "unsupported".
+fw_apply_socket_cgroup_supported() {
+    case "${FW_APPLY_SOCKET_CGROUP:-}" in
+        1) return 0 ;;
+        0) return 1 ;;
+    esac
+    if fw_apply_preflight >/dev/null 2>&1; then
+        FW_APPLY_SOCKET_CGROUP=1
+        return 0
+    fi
+    if [ "${FW_APPLY_LAST_ERROR_CLASS:-}" = "privilege" ]; then
+        # nft never reached the kernel; the apply that follows reports the real
+        # cause.  Do not cache an answer the kernel did not give.
+        return 1
+    fi
+    FW_APPLY_SOCKET_CGROUP=0
+    return 1
+}
+
+# _fw_apply_has_cgroup_selector <text> — true when any line carries the socket
+# cgroup selector.
+_fw_apply_has_cgroup_selector() {
+    case "${1:-}" in
+        *"socket cgroupv2"*) return 0 ;;
+    esac
+    return 1
+}
+
+# _fw_apply_strip_cgroup_selector <rendered> — print the rendered isolation
+# batch with the cgroup predicate removed from every allow rule.  This is a
+# subtraction from the policy layer's own output, not a second renderer: the
+# rules keep their id, comment, interface, family, protocol and counter, and
+# the only removed term is the one the kernel cannot evaluate.  A line that
+# cannot be stripped unambiguously (a selector with an unexpected shape, or a
+# residue after the substitution) fails the render closed.
+_fw_apply_strip_cgroup_selector() {
+    local rendered="${1:-}" line stripped out="" count=0
+    rendered="${rendered%$'\n'}"
+    while IFS= read -r line; do
+        case "$line" in
+            *"socket cgroupv2"*)
+                stripped=$(printf '%s\n' "$line" |
+                    sed -E 's/[[:space:]]+socket cgroupv2 level [0-9]+ "[^"]*"//') || return 1
+                if [ -z "$stripped" ] || [ "$stripped" = "$line" ]; then
+                    return 1
+                fi
+                if _fw_apply_has_cgroup_selector "$stripped"; then
+                    return 1
+                fi
+                out+="${stripped}"$'\n'
+                count=$((count + 1))
+                ;;
+            *) out+="${line}"$'\n' ;;
+        esac
+    done <<<"$rendered"
+    [ "$count" -gt 0 ] || return 1
+    printf '%s' "$out"
+}
+
+# _fw_apply_isolation_render <table> <chain> <exists> <variant> — render the
+# minimal isolation batch for one variant.  The loopback role is pinned so a
+# fresh recovery shell without an interface map still renders the intended
+# policy, and the caller's map is restored afterwards.
+_fw_apply_isolation_render() {
+    local table="$1" chain="$2" exists="$3" variant="$4" batch rendered rc
+    local saved_loopback="" had_loopback=0
+
+    batch=$(_fw_apply_isolation_batch) || return 1
+    if [ -n "${FW_POLICY_IFACE[loopback]+x}" ]; then
+        had_loopback=1
+        saved_loopback="${FW_POLICY_IFACE[loopback]}"
+    fi
+    FW_POLICY_IFACE[loopback]="lo"
+    rendered=$(fw_policy_render "$table" "$chain" "$batch" "$exists")
+    rc=$?
+    if [ "$had_loopback" -eq 1 ]; then
+        FW_POLICY_IFACE[loopback]="$saved_loopback"
+    else
+        unset 'FW_POLICY_IFACE[loopback]'
+    fi
+    [ "$rc" -eq 0 ] || return 1
+
+    case "$variant" in
+        cgroup)
+            printf '%s\n' "$rendered"
+            ;;
+        cgroup-free)
+            _fw_apply_strip_cgroup_selector "$rendered" || {
+                _fw_apply_log ERROR "could not render the cgroup-free minimal isolation policy"
+                return 1
+            }
+            ;;
+        *)
+            _fw_apply_log ERROR "unknown minimal isolation policy variant: $variant"
+            return 1
+            ;;
+    esac
+}
+
+# _fw_apply_isolation_apply <rendered> — apply one rendered isolation batch in
+# a single transaction.  Publishes the outcome through
+# _FW_APPLY_ISOLATION_OUT / _FW_APPLY_ISOLATION_RC for the caller's log line and
+# classifies the failure.
+_FW_APPLY_ISOLATION_OUT=""
+_FW_APPLY_ISOLATION_RC=0
+_fw_apply_isolation_apply() {
+    local rendered="$1" out rc=0
+    out=$(printf '%s\n' "$rendered" | _fw_apply_nft_exec -f - 2>&1) || rc=$?
+    rc=${rc:-0}
+    _FW_APPLY_ISOLATION_OUT="$out"
+    _FW_APPLY_ISOLATION_RC="$rc"
+    if [ "$rc" -ne 0 ]; then
+        _fw_apply_classify_error "$out"
+        return 1
+    fi
+    return 0
+}
+
+# _fw_apply_extract_chain <listing> <chain> — print one chain block out of an
+# nft listing or a rendered batch.  Nothing is printed when that chain is not in
+# the listing.
+_fw_apply_extract_chain() {
+    local listing="$1" chain="$2"
+    printf '%s\n' "$listing" | awk -v want="$chain" '
+        inblock {
+            print
+            if ($0 ~ /^[[:space:]]*\}[[:space:]]*$/) exit
+            next
+        }
+        {
+            line = $0
+            if (line !~ /^[[:space:]]*chain[[:space:]]/) next
+            name = line
+            sub(/^[[:space:]]*chain[[:space:]]+/, "", name)
+            sub(/[[:space:]]*\{.*$/, "", name)
+            if (name == want) { print; inblock = 1 }
+        }
+    '
+}
+
+# _fw_apply_chain_dump <table> <chain> — print the named chain block from the
+# kernel dump, or nothing when the table or that chain is absent.  Confirming
+# the emergency isolation must be scoped to the chain that was rendered: a
+# `policy drop` in another chain (or another table) proves nothing, and a policy
+# replaced between the apply and the read-back must not look healthy.
+_fw_apply_chain_dump() {
+    local table="$1" chain="$2" dump
+    dump=$(_fw_apply_nft_exec -s list table inet "$table" 2>&1) || return 1
+    _fw_apply_extract_chain "$dump" "$chain"
+}
+
+# _fw_apply_accept_rules — normalize the accept rules of one chain block so a
+# rendered expectation and a kernel listing can be compared as rule sets:
+# counter values erased, the layer-4 protocol written canonically, horizontal
+# whitespace collapsed, trailing semicolons dropped, accept rules only (the
+# chain's `policy` line excluded), sorted.
+#
+# The protocol is canonicalized because a real `nft -s list` prints the protocol
+# *number* the kernel stores (`meta l4proto tcp` reads back as `meta l4proto 6`,
+# `udp` as `17`) while the renderer writes the name.  Both sides go through this
+# function, so the mapping is the same on both and cannot hide a wider rule: a
+# rule that drops the protocol term, switches it or changes the interface still
+# differs.  Names map one-to-one onto their numbers, so no two distinct rules
+# collapse into the same line.
+#
+# Comments are part of the compared line on purpose: dropping a comment is a
+# change to the rule that was rendered.  The comparison never keys on a comment
+# prefix or on a rule id, so an accept that keeps its id and comment but widens
+# its match (no interface, both families, any port) is still a different line.
+_fw_apply_accept_rules() {
+    sed -E '
+        s/counter[[:space:]]+packets[[:space:]]+[0-9]+[[:space:]]+bytes[[:space:]]+[0-9]+/counter/g
+        s/(^| )meta l4proto tcp( |$)/\1meta l4proto 6\2/g
+        s/(^| )meta l4proto udp( |$)/\1meta l4proto 17\2/g
+        s/(^| )meta l4proto icmpv6( |$)/\1meta l4proto 58\2/g
+        s/(^| )meta l4proto icmp( |$)/\1meta l4proto 1\2/g
+        s/[[:blank:]]+/ /g
+        s/^ //
+        s/ $//
+        s/;$//
+    ' | grep -E '(^| )accept( |$)' | grep -v 'policy ' | LC_ALL=C sort
+}
+
+# fw_apply_install_isolation_kernel <table> [chain] — install the minimal
+# isolation policy with a single `nft -f` transaction and confirm it from the
+# kernel dump.  Deliberately free of the state store, jq, generation records and
+# the mode layer: isolation must not be skipped because the state directory is
+# unusable, unwritable or replaced by a symlink.  That combination (integrity
+# loss plus a broken state store) is exactly when the container would otherwise
+# be left with no policy at all.
+#
+# Two variants are rendered (see _fw_apply_isolation_render).  The cgroup
+# variant is used whenever the preflight proves the kernel can evaluate the
+# socket expression.  When it cannot -- or when the apply itself is rejected
+# with a kernel-class error on a batch that carries the selector -- the
+# cgroup-free variant is rendered and applied instead, and the read-back
+# compares the rule set of the variant that was actually installed.  That
+# comparison is never relaxed: a widened accept, a dropped comment or an extra
+# rule still fails the confirmation.
+#
+# Dependencies that remain, and why they are safe:
+#   * the policy layer (validate/render) is the only source of the rule grammar,
+#     so the batch always goes through the same gate as a normal generation;
+#   * the rendered loopback role is pinned to "lo" below, so a caller without an
+#     interface map still gets the intended policy instead of an inert one;
+#   * the cgroup selector, DNS port and hook priority keep their documented
+#     defaults.  Only the *allow* rules are affected if a fresh shell disagrees
+#     with the configured values (they then match nothing, i.e. stricter), and
+#     the embedded-DNS line is a drop: neither can weaken the denial.
+fw_apply_install_isolation_kernel() {
+    local table="${1:-adguardvpn_fw}" chain="${2:-output}"
+    local batch rendered live expected actual missing extra
+    local exists=false variant selector_seen=0
+    [ -n "$table" ] && [ -n "$chain" ] || return 1
+
+    FW_APPLY_LAST_ERROR_CLASS=""
+    batch=$(_fw_apply_isolation_batch) || return 1
+    fw_policy_reset_errors
+    fw_policy_validate_batch "$batch" || {
+        _fw_apply_log ERROR "isolation policy rejected: $(fw_policy_errors | tr '\n' ';')"
+        return 1
+    }
+    fw_apply_require_nft || return 1
+
+    if fw_apply_table_exists "$table"; then
+        exists=true
+    elif [ "$FW_APPLY_LAST_ERROR_CLASS" = "privilege" ]; then
+        _fw_apply_log ERROR "cannot inspect the owned table without nft privileges; refusing to render a create-only isolation batch"
+        return 1
+    fi
+
+    if fw_apply_socket_cgroup_supported; then
+        variant="cgroup"
+    else
+        variant="cgroup-free"
+        _fw_apply_log WARN "kernel lacks nft socket cgroup support; using the cgroup-free minimal isolation policy (loopback allows without a cgroup selector)"
+    fi
+
+    rendered=$(_fw_apply_isolation_render "$table" "$chain" "$exists" "$variant") || return 1
+    if _fw_apply_has_cgroup_selector "$rendered"; then
+        selector_seen=1
+    fi
+
+    expected=$(_fw_apply_extract_chain "$rendered" "$chain" | _fw_apply_accept_rules)
+    [ -n "$expected" ] || {
+        _fw_apply_log ERROR "rendered isolation batch has no accept rules in chain ${chain}; refusing to confirm it"
+        return 1
+    }
+
+    if ! _fw_apply_isolation_apply "$rendered"; then
+        # A kernel-class rejection of a batch that carries the selector is the
+        # documented "this kernel cannot evaluate socket cgroupv2" signature
+        # (ENOENT/ENOTSUP from nft).  Privilege and unknown failures are never
+        # retried: they say nothing about the selector.
+        if [ "$variant" = "cgroup" ] && [ "$selector_seen" -eq 1 ] &&
+            [ "$FW_APPLY_LAST_ERROR_CLASS" = "kernel" ]; then
+            _fw_apply_log WARN "the kernel rejected the cgroup selector of the minimal isolation policy (rc=${_FW_APPLY_ISOLATION_RC}); retrying with the cgroup-free variant: ${_FW_APPLY_ISOLATION_OUT}"
+            FW_APPLY_SOCKET_CGROUP=0
+            variant="cgroup-free"
+            rendered=$(_fw_apply_isolation_render "$table" "$chain" "$exists" "$variant") || return 1
+            if _fw_apply_has_cgroup_selector "$rendered"; then
+                _fw_apply_log ERROR "the cgroup-free isolation batch still carries a cgroup selector; refusing to apply it"
+                return 1
+            fi
+            expected=$(_fw_apply_extract_chain "$rendered" "$chain" | _fw_apply_accept_rules)
+            [ -n "$expected" ] || {
+                _fw_apply_log ERROR "rendered cgroup-free isolation batch has no accept rules in chain ${chain}; refusing to confirm it"
+                return 1
+            }
+            if ! _fw_apply_isolation_apply "$rendered"; then
+                _fw_apply_log ERROR "cgroup-free isolation apply failed (rc=${_FW_APPLY_ISOLATION_RC}, class=$FW_APPLY_LAST_ERROR_CLASS): ${_FW_APPLY_ISOLATION_OUT}"
+                return 1
+            fi
+        else
+            _fw_apply_log ERROR "isolation apply failed (rc=${_FW_APPLY_ISOLATION_RC}, class=$FW_APPLY_LAST_ERROR_CLASS, variant=$variant): ${_FW_APPLY_ISOLATION_OUT}"
+            return 1
+        fi
+    fi
+
+    # Confirm from the kernel, never from the store, and only for the chain that
+    # was rendered: the chain must be a filter chain on the output hook and it
+    # must deny by default.
+    live=$(_fw_apply_chain_dump "$table" "$chain") || {
+        _fw_apply_classify_error "$live"
+        _fw_apply_log ERROR "isolation could not be read back from the kernel: $live"
+        return 1
+    }
+    [ -n "$live" ] || {
+        _fw_apply_log ERROR "isolation chain ${chain} is absent from table ${table} after the apply"
+        return 1
+    }
+    case "$live" in
+        *"type filter hook output"*) ;;
+        *)
+            _fw_apply_log ERROR "isolation chain ${chain} is not a filter chain on the output hook"
+            return 1
+            ;;
+    esac
+    case "$live" in
+        *"policy drop"*) ;;
+        *)
+            _fw_apply_log ERROR "isolation chain ${chain} does not deny by default"
+            return 1
+            ;;
+    esac
+
+    # The read-back must confirm the variant that was installed: a cgroup-free
+    # policy that read back a selector (or a cgroup policy that lost it) is not
+    # the rule set that was rendered.
+    if [ "$variant" = "cgroup-free" ]; then
+        if _fw_apply_has_cgroup_selector "$live"; then
+            _fw_apply_log ERROR "the cgroup-free isolation chain ${chain} read back a cgroup selector"
+            return 1
+        fi
+    elif ! _fw_apply_has_cgroup_selector "$live"; then
+        _fw_apply_log ERROR "the cgroup isolation chain ${chain} read back without its cgroup selector"
+        return 1
+    fi
+
+    # The allow rules must be exactly the rendered set: same count, same bodies,
+    # same comments.  Presence of a comment or of an `isolation-` id is not
+    # evidence -- an accept that keeps its id while widening its match, or an
+    # extra accept tagged with an isolation id, is a different rule set.
+    actual=$(_fw_apply_accept_rules <<<"$live")
+    if [ "$actual" != "$expected" ]; then
+        missing=$(LC_ALL=C comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") | head -3)
+        extra=$(LC_ALL=C comm -13 <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") | head -3)
+        _fw_apply_log ERROR "isolation allow rules in chain ${chain} do not match the rendered policy: missing [$(printf '%s' "$missing" | tr '\n' '|')] unexpected [$(printf '%s' "$extra" | tr '\n' '|')]"
+        return 1
+    fi
+    FW_APPLY_LAST_ERROR_CLASS=""
+    return 0
+}
+
+# fw_apply_install_isolation <table> <chain> — atomically switch the live table
+# to the verified minimal isolation policy.  The recorded path is tried first
+# (so a healthy store keeps a candidate generation with its hash read-back);
+# when that fails for any reason -- most importantly a state store that cannot
+# be written -- the kernel-only path above still installs and confirms the
+# policy.  A confirmed kernel policy is reported as success even when it could
+# not be recorded: the packets are denied, admission stays closed, and the
+# unrecorded generation is never promoted to last-known-safe.
+#
+# The recorded path is skipped when the kernel cannot evaluate the cgroup
+# selector: a generation can only be recorded through the validated batch, and
+# a record whose rules differ from the batch it names would break
+# fw_apply_verify's hash contract.  The kernel-only path then installs the
+# cgroup-free variant instead of spending a transaction the kernel is known to
+# reject.
+fw_apply_install_isolation() {
+    local table="${1:-}" chain="${2:-}" batch rc=1 saved="${_FW_APPLY_RECOVERING:-0}"
+
+    [ -n "$table" ] && [ -n "$chain" ] || return 1
+    batch=$(_fw_apply_isolation_batch) || return 1
+
+    # Isolation is itself a recovery step: a failure while installing it must
+    # never start a nested restore/isolation cycle.
+    _FW_APPLY_RECOVERING=1
+    if fw_apply_socket_cgroup_supported; then
+        if fw_apply_install "$batch" "$table" "$chain"; then
+            rc=0
+        fi
+    fi
+    if [ "$rc" -ne 0 ]; then
+        if fw_apply_install_isolation_kernel "$table" "$chain"; then
+            _fw_apply_log WARN "isolation policy is installed and confirmed in the kernel but could not be recorded; admission stays closed"
+            rc=0
+        else
+            _fw_apply_log ERROR "could not install the minimal isolation policy in the kernel — the host must stop the workloads that share this network namespace"
+            rc=1
+        fi
+    fi
+    _FW_APPLY_RECOVERING="$saved"
+    return "$rc"
+}
+
+# _fw_apply_commit_recovery <table> <chain> <stage> <restore_safe>
+# Repair the live table after a post-commit failure.  Returns 0 when the
+# container is left in a verified protective state (previous generation or
+# isolation), 1 when neither could be established.
+_fw_apply_commit_recovery() {
+    local table="$1" chain="$2" stage="$3" restore_safe="${4:-1}"
+    local saved="${_FW_APPLY_RECOVERING:-0}" class="${FW_APPLY_LAST_ERROR_CLASS:-}"
+
+    _FW_APPLY_RECOVERING=1
+    if [ "$restore_safe" = "1" ] && fw_apply_rollback "$table" "$chain" >/dev/null; then
+        _FW_APPLY_RECOVERING="$saved"
+        FW_APPLY_LAST_ERROR_CLASS="$class"
+        export FW_APPLY_LAST_ERROR_CLASS
+        _fw_apply_log ERROR "commit boundary: ${stage} failed after the kernel accepted the batch; the verified previous generation was reinstalled"
+        return 0
+    fi
+    if fw_apply_install_isolation "$table" "$chain" >/dev/null; then
+        _FW_APPLY_RECOVERING="$saved"
+        FW_APPLY_LAST_ERROR_CLASS="$class"
+        export FW_APPLY_LAST_ERROR_CLASS
+        _fw_apply_log ERROR "commit boundary: ${stage} failed after the kernel accepted the batch; the verified minimal isolation policy is live and admission stays closed"
+        return 0
+    fi
+    _FW_APPLY_RECOVERING="$saved"
+    FW_APPLY_LAST_ERROR_CLASS="$class"
+    export FW_APPLY_LAST_ERROR_CLASS
+    _fw_apply_log ERROR "commit boundary: ${stage} failed after the kernel accepted the batch and neither the previous generation nor the isolation policy could be confirmed; stop the workloads that share this network namespace"
+    return 1
+}
+
+# _fw_apply_commit_failure <table> <chain> <stage> <restore_safe>
+# Entry point for the post-commit failure paths.  Recovery never nests: a
+# failure raised while isolating is reported as unconfirmed instead of starting
+# another restore/isolation cycle.
+_fw_apply_commit_failure() {
+    local table="$1" chain="$2" stage="$3" restore_safe="${4:-1}"
+    if [ "${_FW_APPLY_RECOVERING:-0}" -ne 0 ]; then
+        _fw_apply_log ERROR "commit boundary: ${stage} failed while recovering; the isolation policy is live but unconfirmed — stop the workloads that share this network namespace if protection cannot be verified"
+        return 1
+    fi
+    _fw_apply_commit_recovery "$table" "$chain" "$stage" "$restore_safe"
+}
+
 # fw_apply_install <batch> <table> <chain> — validate, render, apply in one
-# transaction.  On failure the previous table is left untouched.  The applied
-# generation becomes the candidate; it is promoted to last-known-safe only by
+# transaction.  A failure before the commit leaves the previous table untouched;
+# a failure after it repairs the table through the commit-boundary contract
+# above (previous generation, else minimal isolation).  The applied generation
+# becomes the candidate; it is promoted to last-known-safe only by
 # fw_apply_verify after runtime verification.
 fw_apply_install() {
     local batch="$1" table="${2:-adguardvpn_fw}" chain="${3:-output}"
@@ -531,15 +1033,18 @@ fw_apply_install() {
     # carried into a different netns cannot be promoted.
     live_hash=$(fw_apply_hash "$table") || {
         _fw_apply_log ERROR "applied table could not be hashed"
+        _fw_apply_commit_failure "$table" "$chain" "post-apply hashing" 1
         return 1
     }
     json=$(_fw_apply_build_record "$generation" "$table" "$chain" \
         "$policy_hash" "$live_hash" "$batch" "$context" false) || {
         _fw_apply_log ERROR "could not build the candidate generation record"
+        _fw_apply_commit_failure "$table" "$chain" "candidate record build" 1
         return 1
     }
     _fw_apply_publish_pair "$dir/candidate.json" "$dir/candidate.batch" "$json" "$batch" || {
         _fw_apply_log ERROR "could not publish the candidate generation"
+        _fw_apply_commit_failure "$table" "$chain" "candidate record publication" 1
         return 1
     }
     FW_APPLY_LAST_ERROR_CLASS=""
@@ -551,6 +1056,12 @@ fw_apply_install() {
 # hashes to the value recorded at install time, the batch still validates and
 # the recorded context still matches this container.  Any mismatch leaves the
 # previous safe generation untouched.
+#
+# A publication failure at the promotion step needs no live-table repair: the
+# candidate was hash-verified immediately before it, so the live table is the
+# verified generation, not an unconfirmed one.  Admission stays closed (the
+# safe record still describes the older generation) and the candidate is kept
+# for inspection; see the commit-boundary contract above.
 fw_apply_verify() {
     local table="$1" dir json candidate policy_hash live_hash context
     local recorded_live recorded_table recorded_chain verified generation safe_json
@@ -634,6 +1145,12 @@ fw_apply_verify() {
 # fw_apply_rollback — restore the last known safe generation only.  A
 # permissive, absent or stale-context snapshot is refused: fail closed, never
 # fail open.  This function never deletes the owned table.
+#
+# The rollback batch is the commit point.  Recovery cannot restore "the
+# previous generation" here -- the rollback is that restore -- so a failure
+# after the kernel accepted the batch (hash read-back mismatch) switches to the
+# verified minimal isolation policy instead (restore_safe=0 in
+# _fw_apply_commit_failure).
 fw_apply_rollback() {
     local table="${1:-adguardvpn_fw}" chain="${2:-output}"
     local dir json batch policy_hash context safe_live recorded_table recorded_chain verified
@@ -706,10 +1223,12 @@ fw_apply_rollback() {
 
     live_hash=$(fw_apply_hash "$table") || {
         _fw_apply_log ERROR "rollback applied but the live table could not be hashed"
+        _fw_apply_commit_failure "$table" "$chain" "rollback verification" 0
         return 1
     }
     [ "$live_hash" = "$safe_live" ] || {
         _fw_apply_log ERROR "rollback applied but the live table does not match the safe generation hash"
+        _fw_apply_commit_failure "$table" "$chain" "rollback verification" 0
         return 1
     }
     FW_APPLY_LAST_ERROR_CLASS=""

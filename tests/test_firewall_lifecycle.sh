@@ -608,25 +608,72 @@ test_republish_after_rollback_reopens_admission() {
     fi
 }
 
+test_ready_success_keeps_service_generation_live() {
+    _reset
+    _ready_socks
+    if grep -q 'comment "allow:socks-listener' "$WORK/store" 2>/dev/null && \
+       ! grep -q 'comment "allow:isolation-' "$WORK/store" 2>/dev/null; then
+        _ok "a successful readiness transition keeps the service generation live"
+    else
+        _bad "a successful readiness transition keeps the service generation live"
+    fi
+}
+
+# The readiness record is the commit boundary of become_firewall_ready: the
+# generation is already installed and verified when it is published, so a
+# publication failure must not return with the new policy live and the old
+# record describing the previous generation.  The chosen contract is the
+# atomic switch to the verified isolation policy, never "the previous
+# generation and record are untouched".
+test_ready_publication_failure_switches_to_isolation() {
+    _reset
+    _ready_socks
+    rm -f "$WORK/lifecycle/readiness.env"
+    mkdir "$WORK/lifecycle/readiness.env"
+    if fw_lifecycle_become_firewall_ready SOCKS "" eth0 lo >/dev/null 2>&1; then
+        _bad "readiness publication failure is reported"
+    else
+        _ok "readiness publication failure is reported"
+    fi
+    if grep -q 'comment "allow:isolation-' "$WORK/store" 2>/dev/null; then
+        _ok "readiness publication failure switches the live table to the isolation policy"
+    else
+        _bad "readiness publication failure switches the live table to the isolation policy"
+    fi
+    if grep -q 'comment "allow:socks-listener' "$WORK/store" 2>/dev/null; then
+        _bad "the unrecorded service generation does not stay live"
+    else
+        _ok "the unrecorded service generation does not stay live"
+    fi
+    if fw_lifecycle_firewall_ready >/dev/null 2>&1; then
+        _bad "admission stays closed after a readiness publication failure"
+    else
+        _ok "admission stays closed after a readiness publication failure"
+    fi
+    fw_lifecycle_workload_ready SOCKS "" >/dev/null 2>&1
+    if [ "$?" -eq 70 ]; then
+        _ok "workload admission exits 70 after a readiness publication failure"
+    else
+        _bad "workload admission exits 70 after a readiness publication failure"
+    fi
+}
+
 # ---------------------------------------------------------------------------
 
-TEST_SUMMARY_DONE=false
-TEST_SUMMARY_RC=0
-
+# test_summary is the EXIT trap.  A trap that only returns does not publish its
+# return value as the script's status, so the harness must exit explicitly: a
+# summary that printed failures and then let the script exit 0 made
+# run_tests.sh report a green gate.  A status the trap entered with is
+# preserved, never overwritten with 0.
 test_summary() {
-    if [ "$TEST_SUMMARY_DONE" = "true" ]; then
-        return "$TEST_SUMMARY_RC"
-    fi
-    TEST_SUMMARY_DONE=true
+    local status=$?
     rm -rf "$WORK"
     echo ""
     echo "firewall_lifecycle: ${PASS} passed, ${FAIL} failed"
-    if [ "$FAIL" -eq 0 ]; then
-        TEST_SUMMARY_RC=0
-    else
-        TEST_SUMMARY_RC=1
+    if [ "$FAIL" -ne 0 ]; then
+        status=1
     fi
-    return "$TEST_SUMMARY_RC"
+    exit "$status"
 }
 
 trap test_summary EXIT
@@ -667,6 +714,5 @@ test_tun_vpn_ready_requires_tunnel_interface
 test_tun_vpn_ready_requires_cli_connected
 test_record_is_replaced_atomically
 test_republish_after_rollback_reopens_admission
-
-test_summary
-exit $?
+test_ready_success_keeps_service_generation_live
+test_ready_publication_failure_switches_to_isolation

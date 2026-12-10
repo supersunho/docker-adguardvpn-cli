@@ -25,6 +25,7 @@ _fw_lifecycle_default_state_dir() {
 FW_LIFECYCLE_STATE_DIR="${FW_LIFECYCLE_STATE_DIR:-$(_fw_lifecycle_default_state_dir)}"
 FW_LIFECYCLE_RECORD="${FW_LIFECYCLE_RECORD:-${FW_LIFECYCLE_STATE_DIR}/readiness.env}"
 FW_LIFECYCLE_TABLE="${FW_MODE_TABLE:-adguardvpn_fw}"
+FW_LIFECYCLE_CHAIN="${FW_LIFECYCLE_CHAIN:-${FW_MODE_CHAIN:-output}}"
 
 _fw_lifecycle_log() {
     if declare -F log >/dev/null 2>&1; then
@@ -442,9 +443,53 @@ fw_lifecycle_firewall_ready() {
     return 0
 }
 
+# _fw_lifecycle_isolate_after_install — commit-boundary contract of
+# fw_lifecycle_become_firewall_ready.  The generation is installed and verified
+# before the readiness record is published, so a failure after that point would
+# otherwise leave a *new* policy live while the state that binds admission to a
+# generation still describes the previous one: the previous generation is gone
+# and nobody can prove what is installed.
+#
+# The chosen contract is the atomic switch to the verified minimal isolation
+# policy (firewall_apply.sh's commit boundary) rather than a restore of the
+# previous generation: the mode context has already been persisted by the
+# install, so reinstalling the older policy would leave the live policy and the
+# persisted mode disagreeing.  Isolation is strictly narrower than any service
+# policy, it is recorded as a candidate (never promoted), and the readiness
+# record is removed by the caller -- the container keeps denying packets with
+# no admission path claiming readiness, and a later mode install replaces it
+# like any other generation.
+_fw_lifecycle_isolate_after_install() {
+    if declare -F fw_apply_install_isolation >/dev/null 2>&1; then
+        fw_apply_install_isolation "$FW_LIFECYCLE_TABLE" "$FW_LIFECYCLE_CHAIN" && return 0
+        _fw_lifecycle_log ERROR "the installed generation is live but unrecorded and the isolation policy could not be installed"
+        return 1
+    fi
+    _fw_lifecycle_log ERROR "the apply layer is unavailable; the installed generation is live but unrecorded"
+    return 1
+}
+
+# _fw_lifecycle_fail_closed_after_install <reason> — every failure after
+# fw_mode_install succeeded (missing table, unhashable table, no verified safe
+# generation, readiness record that cannot be published) ends the same way:
+# admission stays closed, the stale record is removed and the live table is the
+# verified isolation policy.  Always returns 1 so callers keep failing closed.
+_fw_lifecycle_fail_closed_after_install() {
+    local reason="$1"
+    _fw_lifecycle_log ERROR "firewall transition failed after installation: ${reason} — admission stays closed"
+    if _fw_lifecycle_isolate_after_install; then
+        _fw_lifecycle_log WARN "the verified minimal isolation policy is live; a mode install must be verified again before admission reopens"
+    fi
+    fw_lifecycle_invalidate \
+        || _fw_lifecycle_log ERROR "could not remove the stale readiness record — admission stays closed"
+    return 1
+}
+
 # fw_lifecycle_become_firewall_ready <mode> — install and verify a generation,
-# then publish the readiness record.  Any failure leaves the previous record
-# and generation untouched.
+# then publish the readiness record.  The readiness record is the commit
+# boundary: once the policy is installed the previous generation is gone, so
+# any later failure switches to the verified isolation policy instead of
+# returning with an unrecorded table (see _fw_lifecycle_isolate_after_install).
 fw_lifecycle_become_firewall_ready() {
     local mode tunnel control loopback generation hash safe_hash safe_generation
     mode=$(fw_mode_normalize "${1:-}") || mode=""
@@ -463,12 +508,12 @@ fw_lifecycle_become_firewall_ready() {
     }
 
     fw_lifecycle_table_present || {
-        _fw_lifecycle_log ERROR "installed firewall table is not present — admission stays closed"
+        _fw_lifecycle_fail_closed_after_install "the installed firewall table is not present"
         return 1
     }
     hash=$(fw_lifecycle_table_hash) || hash=""
     [ -n "$hash" ] || {
-        _fw_lifecycle_log ERROR "could not hash the applied generation — admission stays closed"
+        _fw_lifecycle_fail_closed_after_install "the applied generation could not be hashed"
         return 1
     }
 
@@ -476,24 +521,24 @@ fw_lifecycle_become_firewall_ready() {
         safe_generation=$(fw_apply_safe_generation) || safe_generation=""
         safe_hash=$(fw_apply_safe_hash) || safe_hash=""
         [ -n "$safe_generation" ] || {
-            _fw_lifecycle_log ERROR "no verified safe generation — admission stays closed"
+            _fw_lifecycle_fail_closed_after_install "no verified safe generation exists"
             return 1
         }
         [ "$safe_hash" = "$hash" ] || {
-            _fw_lifecycle_log ERROR "live table does not match the verified safe generation — admission stays closed"
+            _fw_lifecycle_fail_closed_after_install "the live table does not match the verified safe generation"
             return 1
         }
         generation="$safe_generation"
     else
         generation=$(fw_lifecycle_generation) || generation=""
         [ -n "$generation" ] || {
-            _fw_lifecycle_log ERROR "could not allocate a readiness generation — admission stays closed"
+            _fw_lifecycle_fail_closed_after_install "no readiness generation could be allocated"
             return 1
         }
     fi
 
     fw_lifecycle_write_record "$mode" "$generation" "$hash" || {
-        _fw_lifecycle_log ERROR "could not publish the readiness record — admission stays closed"
+        _fw_lifecycle_fail_closed_after_install "the readiness record could not be published"
         return 1
     }
     return 0
@@ -504,6 +549,14 @@ fw_lifecycle_become_firewall_ready() {
 # recovery that reinstalls the safe generation: the table is protected again,
 # but the record still describes the lost generation, so admission would stay
 # closed.  The live table must match the verified safe generation.
+#
+# Unlike fw_lifecycle_become_firewall_ready this path installs nothing, so its
+# commit boundary is the record write alone: a publication failure leaves the
+# verified safe generation live with admission closed, which is already
+# fail-closed and needs no isolation switch here.  The activation path is
+# responsible for the stronger posture and does it from the state-independent
+# apply path (fw_runtime_activate), so a broken state store cannot leave the
+# service policy applying with no admission path bound to it.
 fw_lifecycle_republish_ready() {
     local mode hash generation safe_hash safe_generation
     mode=$(fw_mode_normalize "${1:-}") || mode=""

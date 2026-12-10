@@ -50,15 +50,99 @@ case "$cmd" in
         ;;
     -f)
         [ "${STUB_APPLY_RC:-0}" -eq 0 ] || exit "$STUB_APPLY_RC"
+        input=$(cat)
+        # Fault: the kernel accepts the check (`-c`) but rejects the socket
+        # cgroup expression in the real transaction, exactly like a kernel
+        # without nft socket cgroup support.
+        if [ "${STUB_FAIL_CGROUP:-0}" -eq 1 ] && [[ $input == *"socket cgroupv2"* ]]; then
+            printf 'Error: Could not process rule: No such file or directory\n' >&2
+            exit 1
+        fi
         tmp="${STORE}.tmp.$$"
         : >"$tmp"
-        while IFS= read -r line; do
+        printf '%s\n' "${input%$'\n'}" | while IFS= read -r line; do
             case "$line" in
                 "delete table inet "*) : >"$tmp" ;;
                 *) printf '%s\n' "$line" >>"$tmp" ;;
             esac
         done
         mv -f "$tmp" "$STORE"
+        # Fault: the live policy is replaced between the apply and the read-back.
+        # "accept" keeps our rules but flips the rendered chain to accept and
+        # puts a drop in another chain, so a table-wide "policy drop" string
+        # still matches; "foreign" keeps our drop but adds an allow rule; the
+        # last three keep an id and/or comment intact and change what the rule
+        # actually matches, which a presence check cannot see.
+        case "${STUB_TAMPER_CHAIN:-}" in
+            accept)
+                awk '{
+                    if (!done && $0 ~ /policy drop;/) {
+                        sub(/policy drop;/, "policy accept;")
+                        print
+                        print "    chain other {"
+                        print "        type filter hook input priority 0; policy drop;"
+                        print "    }"
+                        done = 1
+                        next
+                    }
+                    print
+                }' "$STORE" >"${STORE}.tamper.$$" && mv -f "${STORE}.tamper.$$" "$STORE"
+                ;;
+            foreign)
+                awk '{
+                    print
+                    if (!done && $0 ~ /policy drop;/) {
+                        print "        oifname \"eth0\" counter accept comment \"allow:rogue:control-bootstrap\""
+                        done = 1
+                    }
+                }' "$STORE" >"${STORE}.tamper.$$" && mv -f "${STORE}.tamper.$$" "$STORE"
+                ;;
+            widen)
+                awk '{
+                    if (!done && $0 ~ /allow:isolation-lo-tcp-v4/) {
+                        sub(/oifname "lo" /, "")
+                        done = 1
+                    }
+                    print
+                }' "$STORE" >"${STORE}.tamper.$$" && mv -f "${STORE}.tamper.$$" "$STORE"
+                ;;
+            nocomment)
+                awk '{
+                    if (!done && $0 ~ /allow:isolation-lo-udp-v4/) {
+                        sub(/ comment "allow:isolation-lo-udp-v4:loopback-service"/, "")
+                        done = 1
+                    }
+                    print
+                }' "$STORE" >"${STORE}.tamper.$$" && mv -f "${STORE}.tamper.$$" "$STORE"
+                ;;
+            extra)
+                awk '{
+                    print
+                    if (!done && $0 ~ /policy drop;/) {
+                        print "        oifname \"lo\" meta nfproto ipv4 meta l4proto tcp counter accept comment \"allow:isolation-extra:loopback-service\""
+                        done = 1
+                    }
+                }' "$STORE" >"${STORE}.tamper.$$" && mv -f "${STORE}.tamper.$$" "$STORE"
+                ;;
+        esac
+        # Simulate the kernel printing live counters on the stored rules.
+        if [ "${STUB_KERNEL_COUNTERS:-0}" -eq 1 ]; then
+            awk '{
+                if ($0 ~ /counter accept/) {
+                    sub(/counter accept/, "counter packets 7 bytes 1234 accept")
+                }
+                print
+            }' "$STORE" >"${STORE}.ctr.$$" && mv -f "${STORE}.ctr.$$" "$STORE"
+        fi
+        # Simulate a real `nft -s list`: the kernel stores and prints the
+        # layer-4 protocol as a number, while the renderer writes its name.
+        if [ "${STUB_KERNEL_L4NUM:-0}" -eq 1 ]; then
+            awk '{
+                gsub(/meta l4proto tcp/, "meta l4proto 6")
+                gsub(/meta l4proto udp/, "meta l4proto 17")
+                print
+            }' "$STORE" >"${STORE}.l4.$$" && mv -f "${STORE}.l4.$$" "$STORE"
+        fi
         exit 0
         ;;
     list)
@@ -125,6 +209,11 @@ _reset() {
     export STUB_CHECK_RC=0
     export STUB_APPLY_RC=0
     export STUB_STDERR=""
+    unset STUB_TAMPER_CHAIN
+    unset STUB_KERNEL_COUNTERS
+    unset STUB_FAIL_CGROUP
+    unset STUB_KERNEL_L4NUM
+    unset FW_APPLY_SOCKET_CGROUP
     FW_TEST_BOOT="11111111-2222-3333-4444-555555555555"
     FW_TEST_NETNS="4026532284 12345"
     FW_TEST_CGROUP_NS="4026533000 67890"
@@ -557,8 +646,9 @@ test_publish_refuses_symlink_target() {
 test_install_fails_when_candidate_publication_fails() {
     _reset
     _install_verified "$_TUN_RULE"
-    local safe
+    local safe live_before
     safe=$(cat "$WORK/state/last-safe.json")
+    live_before=$(cat "$WORK/store")
     mkdir "$WORK/state/candidate.json"
     if fw_apply_install "$_CTL_RULE" adguardvpn_fw output >/dev/null 2>&1; then
         _bad "install reports an explicit failure when candidate publication fails"
@@ -570,14 +660,424 @@ test_install_fails_when_candidate_publication_fails() {
     else
         _bad "failed candidate publication leaves the previous safe generation intact"
     fi
+    # Commit-boundary coverage: the kernel already accepted the new batch, so
+    # the live table must be put back to the verified previous generation
+    # instead of being left on the unrecorded one.
+    if [ "$(cat "$WORK/store")" = "$live_before" ]; then
+        _ok "failed candidate publication restores the verified previous live table"
+    else
+        _bad "failed candidate publication restores the verified previous live table"
+    fi
+    if [ "$(fw_apply_hash adguardvpn_fw)" = "$(jq -r '.live_sha256' "$WORK/state/last-safe.json")" ]; then
+        _ok "restored live table hashes to the recorded safe generation"
+    else
+        _bad "restored live table hashes to the recorded safe generation"
+    fi
+}
+
+test_first_install_failure_switches_to_isolation() {
+    _reset
+    fw_apply_prepare_state >/dev/null 2>&1
+    # No safe generation exists, so the restore step cannot run: the commit
+    # boundary must fall back to the verified minimal isolation policy.
+    mkdir "$WORK/state/candidate.json"
+    if fw_apply_install "$_CTL_RULE" adguardvpn_fw output >/dev/null 2>&1; then
+        _bad "first install reports failure when its generation cannot be recorded"
+    else
+        _ok "first install reports failure when its generation cannot be recorded"
+    fi
+    if grep -q 'comment "allow:isolation-' "$WORK/store" 2>/dev/null; then
+        _ok "first install failure switches the live table to the isolation policy"
+    else
+        _bad "first install failure switches the live table to the isolation policy"
+    fi
+    if grep -q 'comment "allow:ctl-v4' "$WORK/store" 2>/dev/null; then
+        _bad "the unrecorded generation does not stay live"
+    else
+        _ok "the unrecorded generation does not stay live"
+    fi
+    if grep -q 'policy drop;' "$WORK/store" 2>/dev/null; then
+        _ok "the isolation table denies by default"
+    else
+        _bad "the isolation table denies by default"
+    fi
+}
+
+test_rollback_verification_failure_switches_to_isolation() {
+    _reset
+    _install_verified "$_TUN_RULE"
+    # A safe record whose hash the kernel cannot reproduce: the rollback batch
+    # is accepted and then fails verification.  The rollback cannot restore
+    # "the previous generation" (it is that restore), so the commit boundary
+    # must switch to the isolation policy.
+    jq '.live_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"' \
+        "$WORK/state/last-safe.json" >"$WORK/state/last-safe.json.new" && \
+        mv -f "$WORK/state/last-safe.json.new" "$WORK/state/last-safe.json"
+    if fw_apply_rollback adguardvpn_fw output >/dev/null 2>&1; then
+        _bad "rollback reports failure when the live table does not match the safe hash"
+    else
+        _ok "rollback reports failure when the live table does not match the safe hash"
+    fi
+    if grep -q 'comment "allow:isolation-' "$WORK/store" 2>/dev/null; then
+        _ok "unverified rollback switches the live table to the isolation policy"
+    else
+        _bad "unverified rollback switches the live table to the isolation policy"
+    fi
+    if grep -q 'comment "allow:tun-v4' "$WORK/store" 2>/dev/null; then
+        _bad "the unverified rollback result does not stay live"
+    else
+        _ok "the unverified rollback result does not stay live"
+    fi
+}
+
+# The isolation read-back must confirm the chain that was rendered, not any
+# `policy drop` string in the table: a policy replaced between the apply and the
+# read-back must not look healthy.
+test_isolation_readback_rejects_drop_in_another_chain() {
+    _reset
+    export STUB_TAMPER_CHAIN=accept
+    if fw_apply_install_isolation_kernel adguardvpn_fw output >/dev/null 2>&1; then
+        _bad "isolation read-back rejects a drop policy outside the rendered chain"
+    else
+        _ok "isolation read-back rejects a drop policy outside the rendered chain"
+    fi
+    unset STUB_TAMPER_CHAIN
+}
+
+test_isolation_readback_rejects_foreign_allow_rule() {
+    _reset
+    export STUB_TAMPER_CHAIN=foreign
+    if fw_apply_install_isolation_kernel adguardvpn_fw output >/dev/null 2>&1; then
+        _bad "isolation read-back rejects an allow rule it did not render"
+    else
+        _ok "isolation read-back rejects an allow rule it did not render"
+    fi
+    unset STUB_TAMPER_CHAIN
+}
+
+# The emergency isolation pins the loopback role itself: a shell without the
+# render-time interface map (recovery, healthcheck) must still render the
+# intended policy instead of an inert one, and the caller's map is left alone.
+test_isolation_does_not_need_the_iface_map() {
+    _reset
+    unset 'FW_POLICY_IFACE[loopback]'
+    if fw_apply_install_isolation_kernel adguardvpn_fw output >/dev/null 2>&1; then
+        _ok "isolation renders without a caller-provided interface map"
+    else
+        _bad "isolation renders without a caller-provided interface map"
+    fi
+    if grep -q 'oifname "lo"' "$WORK/store" 2>/dev/null && \
+       ! grep -q 'oifname "MISSING"' "$WORK/store" 2>/dev/null; then
+        _ok "isolation pins the loopback role to lo"
+    else
+        _bad "isolation pins the loopback role to lo"
+    fi
+    if [ -z "${FW_POLICY_IFACE[loopback]+x}" ]; then
+        _ok "the caller's interface map is restored after rendering"
+    else
+        _bad "the caller's interface map is restored after rendering"
+    fi
+}
+
+# The reviewer's case: the rendered id and comment survive, the rule body is
+# widened (the loopback interface matcher is gone), so the rule set is no longer
+# the one that was rendered.  A presence check cannot see this.
+test_isolation_readback_rejects_widened_rule() {
+    _reset
+    export STUB_TAMPER_CHAIN=widen
+    if fw_apply_install_isolation_kernel adguardvpn_fw output >/dev/null 2>&1; then
+        _bad "isolation read-back rejects an accept whose match was widened"
+    else
+        _ok "isolation read-back rejects an accept whose match was widened"
+    fi
+    if grep -q 'allow:isolation-lo-tcp-v4:loopback-service' "$WORK/store" 2>/dev/null; then
+        _ok "the widened rule keeps its id and comment, so only set equality rejects it"
+    else
+        _bad "the widened rule keeps its id and comment, so only set equality rejects it"
+    fi
+    unset STUB_TAMPER_CHAIN
+}
+
+test_isolation_readback_rejects_rule_without_comment() {
+    _reset
+    export STUB_TAMPER_CHAIN=nocomment
+    if fw_apply_install_isolation_kernel adguardvpn_fw output >/dev/null 2>&1; then
+        _bad "isolation read-back rejects an accept whose comment was removed"
+    else
+        _ok "isolation read-back rejects an accept whose comment was removed"
+    fi
+    unset STUB_TAMPER_CHAIN
+}
+
+test_isolation_readback_rejects_extra_isolation_rule() {
+    _reset
+    export STUB_TAMPER_CHAIN=extra
+    if fw_apply_install_isolation_kernel adguardvpn_fw output >/dev/null 2>&1; then
+        _bad "isolation read-back rejects an extra accept tagged with an isolation id"
+    else
+        _ok "isolation read-back rejects an extra accept tagged with an isolation id"
+    fi
+    unset STUB_TAMPER_CHAIN
+}
+
+test_isolation_readback_normalizes_live_counters() {
+    _reset
+    export STUB_KERNEL_COUNTERS=1
+    if fw_apply_install_isolation_kernel adguardvpn_fw output >/dev/null 2>&1; then
+        _ok "isolation read-back tolerates live counter values"
+    else
+        _bad "isolation read-back tolerates live counter values"
+    fi
+    unset STUB_KERNEL_COUNTERS
+}
+
+# --- cgroup-free minimal isolation fallback -------------------------------
+# A kernel without nft socket cgroup support (the 7.0.14-linuxkit case) must
+# still receive the minimal isolation policy.  The preflight -- the same probe
+# the mode gate uses -- reports ENOENT for `socket cgroupv2`, so the policy is
+# rendered without the selector and the kernel is left with a real
+# `policy drop` chain instead of no policy at all.
+test_isolation_without_cgroup_support_uses_cgroup_free_variant() {
+    _reset
+    export STUB_CHECK_RC=1
+    export STUB_STDERR="Could not process rule: No such file or directory"
+    local out rc
+    out=$(fw_apply_install_isolation_kernel adguardvpn_fw output 2>&1)
+    rc=$?
+    export STUB_CHECK_RC=0
+    export STUB_STDERR=""
+    if [ "$rc" -eq 0 ]; then
+        _ok "isolation installs on a kernel without socket cgroup support"
+    else
+        _bad "isolation installs on a kernel without socket cgroup support"
+    fi
+    if grep -q 'policy drop;' "$WORK/store" 2>/dev/null; then
+        _ok "the cgroup-free isolation chain denies by default"
+    else
+        _bad "the cgroup-free isolation chain denies by default"
+    fi
+    if [ "$(grep -c 'comment "allow:isolation-' "$WORK/store" 2>/dev/null)" -eq 4 ]; then
+        _ok "the cgroup-free isolation keeps all four family/protocol allows"
+    else
+        _bad "the cgroup-free isolation keeps all four family/protocol allows"
+    fi
+    if grep -q 'oifname "lo" meta nfproto ipv4 meta l4proto tcp counter accept comment "allow:isolation-lo-tcp-v4:loopback-service"' "$WORK/store" 2>/dev/null && \
+       ! grep -q 'socket cgroupv2' "$WORK/store" 2>/dev/null; then
+        _ok "the cgroup-free isolation matches loopback without a cgroup selector"
+    else
+        _bad "the cgroup-free isolation matches loopback without a cgroup selector"
+    fi
+    if printf '%s' "$out" | grep -q 'using the cgroup-free minimal isolation policy'; then
+        _ok "the cgroup-free fallback is reported at WARN"
+    else
+        _bad "the cgroup-free fallback is reported at WARN"
+    fi
+}
+
+# The capability probe itself: one nft check decides both variants, and the
+# answer is cached so a retry or a later recovery pass does not spend another
+# check (or disagree with the gate the mode layer already ran).
+test_socket_cgroup_probe_reports_and_caches_capability() {
+    _reset
+    export STUB_CHECK_RC=1
+    export STUB_STDERR="Could not process rule: No such file or directory"
+    local probes
+    if fw_apply_socket_cgroup_supported; then
+        _bad "the capability probe reports an unsupported kernel"
+    else
+        _ok "the capability probe reports an unsupported kernel"
+    fi
+    if [ "${FW_APPLY_SOCKET_CGROUP:-}" = "0" ]; then
+        _ok "the capability probe caches the unsupported answer"
+    else
+        _bad "the capability probe caches the unsupported answer"
+    fi
+    probes=$(grep -c '^-c' "$WORK/log" 2>/dev/null || true)
+    export STUB_CHECK_RC=0
+    export STUB_STDERR=""
+    if fw_apply_socket_cgroup_supported; then
+        _bad "the capability probe keeps the cached unsupported answer"
+    else
+        _ok "the capability probe keeps the cached unsupported answer"
+    fi
+    if [ "$(grep -c '^-c' "$WORK/log" 2>/dev/null || true)" = "$probes" ]; then
+        _ok "the cached capability answer costs no further nft check"
+    else
+        _bad "the cached capability answer costs no further nft check"
+    fi
+
+    _reset
+    if fw_apply_socket_cgroup_supported; then
+        _ok "the capability probe reports a supported kernel"
+    else
+        _bad "the capability probe reports a supported kernel"
+    fi
+    if [ "${FW_APPLY_SOCKET_CGROUP:-}" = "1" ]; then
+        _ok "the capability probe caches the supported answer"
+    else
+        _bad "the capability probe caches the supported answer"
+    fi
+}
+
+# A supported kernel must keep the cgroup variant unchanged: the selector is
+# the identity boundary, so a silent downgrade would be a real regression.
+test_isolation_with_cgroup_support_keeps_the_cgroup_variant() {
+    _reset
+    if fw_apply_install_isolation_kernel adguardvpn_fw output >/dev/null 2>&1; then
+        _ok "isolation installs on a kernel with socket cgroup support"
+    else
+        _bad "isolation installs on a kernel with socket cgroup support"
+    fi
+    if [ "$(grep -c 'socket cgroupv2 level 0 "." counter accept' "$WORK/store" 2>/dev/null)" -eq 4 ]; then
+        _ok "the cgroup variant keeps the selector on all four allows"
+    else
+        _bad "the cgroup variant keeps the selector on all four allows"
+    fi
+}
+
+# The real failure mode can also appear at apply time: the check accepts the
+# expression and the transaction is rejected.  The kernel then holds the
+# cgroup-free policy, and the install reports success because packets are
+# denied and admission stays closed.
+test_isolation_retries_cgroup_free_when_the_apply_rejects_the_selector() {
+    _reset
+    export STUB_FAIL_CGROUP=1
+    local out rc
+    out=$(fw_apply_install_isolation_kernel adguardvpn_fw output 2>&1)
+    rc=$?
+    export STUB_FAIL_CGROUP=0
+    if [ "$rc" -eq 0 ]; then
+        _ok "isolation succeeds when the transaction rejects the cgroup selector"
+    else
+        _bad "isolation succeeds when the transaction rejects the cgroup selector"
+    fi
+    if grep -q 'oifname "lo" meta nfproto ipv6 meta l4proto udp counter accept' "$WORK/store" 2>/dev/null && \
+       ! grep -q 'socket cgroupv2' "$WORK/store" 2>/dev/null; then
+        _ok "the retry installs the cgroup-free rules in the kernel"
+    else
+        _bad "the retry installs the cgroup-free rules in the kernel"
+    fi
+    if printf '%s' "$out" | grep -q 'retrying with the cgroup-free variant'; then
+        _ok "the rejected selector is reported before the retry"
+    else
+        _bad "the rejected selector is reported before the retry"
+    fi
+}
+
+# The recorded entry point must also end in success: the rejection happens even
+# though the check (`-c`) accepted the expression, so the commit-boundary
+# recovery has to hand over to the cgroup-free isolation path.
+test_install_isolation_reports_success_after_cgroup_rejection() {
+    _reset
+    export STUB_FAIL_CGROUP=1
+    if fw_apply_install_isolation adguardvpn_fw output >/dev/null 2>&1; then
+        _ok "install isolation reports success after the cgroup selector was rejected"
+    else
+        _bad "install isolation reports success after the cgroup selector was rejected"
+    fi
+    export STUB_FAIL_CGROUP=0
+    if [ "$(grep -c 'comment "allow:isolation-' "$WORK/store" 2>/dev/null)" -eq 4 ] && \
+       ! grep -q 'socket cgroupv2' "$WORK/store" 2>/dev/null; then
+        _ok "the cgroup-free isolation is the live policy after the fallback"
+    else
+        _bad "the cgroup-free isolation is the live policy after the fallback"
+    fi
+    if [ ! -f "$WORK/state/last-safe.json" ]; then
+        _ok "the cgroup-free isolation is never promoted to last-known-safe"
+    else
+        _bad "the cgroup-free isolation is never promoted to last-known-safe"
+    fi
+}
+
+# Read-back equality must be scoped to the selected variant.  The tamper keeps
+# the isolation id and comment and only widens the match, so only rule-set
+# equality can reject it.
+test_cgroup_free_isolation_readback_rejects_widened_rule() {
+    _reset
+    export STUB_CHECK_RC=1
+    export STUB_STDERR="Could not process rule: No such file or directory"
+    export STUB_TAMPER_CHAIN=widen
+    export STUB_KERNEL_L4NUM=1
+    if fw_apply_install_isolation_kernel adguardvpn_fw output >/dev/null 2>&1; then
+        _bad "cgroup-free isolation read-back rejects an accept whose match was widened"
+    else
+        _ok "cgroup-free isolation read-back rejects an accept whose match was widened"
+    fi
+    if grep -q 'allow:isolation-lo-tcp-v4:loopback-service' "$WORK/store" 2>/dev/null && \
+       ! grep -q 'oifname "lo" meta nfproto ipv4 meta l4proto tcp counter accept' "$WORK/store" 2>/dev/null; then
+        _ok "the widened cgroup-free rule keeps its id and comment, so only set equality rejects it"
+    else
+        _bad "the widened cgroup-free rule keeps its id and comment, so only set equality rejects it"
+    fi
+    unset STUB_TAMPER_CHAIN
+    unset STUB_KERNEL_L4NUM
+    export STUB_CHECK_RC=0
+    export STUB_STDERR=""
+}
+
+# The real listing spells the layer-4 protocol as the number the kernel stored.
+# The read-back must normalize that spelling on both sides, otherwise a healthy
+# policy looks like a mismatch and the container fails closed for no reason.
+test_isolation_readback_tolerates_kernel_l4proto_numbers() {
+    _reset
+    export STUB_KERNEL_L4NUM=1
+    if fw_apply_install_isolation_kernel adguardvpn_fw output >/dev/null 2>&1; then
+        _ok "isolation read-back tolerates the kernel's numeric l4proto spelling"
+    else
+        _bad "isolation read-back tolerates the kernel's numeric l4proto spelling"
+    fi
+    if grep -q 'meta l4proto 6 ' "$WORK/store" 2>/dev/null && \
+       grep -q 'meta l4proto 17 ' "$WORK/store" 2>/dev/null; then
+        _ok "the live rules were compared in their kernel-normalized form"
+    else
+        _bad "the live rules were compared in their kernel-normalized form"
+    fi
+    unset STUB_KERNEL_L4NUM
+}
+
+test_cgroup_free_isolation_readback_tolerates_kernel_l4proto_numbers() {
+    _reset
+    export STUB_CHECK_RC=1
+    export STUB_STDERR="Could not process rule: No such file or directory"
+    export STUB_KERNEL_L4NUM=1
+    if fw_apply_install_isolation_kernel adguardvpn_fw output >/dev/null 2>&1; then
+        _ok "cgroup-free isolation read-back tolerates the kernel's numeric l4proto spelling"
+    else
+        _bad "cgroup-free isolation read-back tolerates the kernel's numeric l4proto spelling"
+    fi
+    if grep -q 'meta l4proto 17 counter accept' "$WORK/store" 2>/dev/null && \
+       ! grep -q 'socket cgroupv2' "$WORK/store" 2>/dev/null; then
+        _ok "the cgroup-free variant was confirmed against the numeric live rules"
+    else
+        _bad "the cgroup-free variant was confirmed against the numeric live rules"
+    fi
+    unset STUB_KERNEL_L4NUM
+    export STUB_CHECK_RC=0
+    export STUB_STDERR=""
+}
+
+test_cgroup_free_isolation_readback_rejects_extra_rule() {
+    _reset
+    export STUB_CHECK_RC=1
+    export STUB_STDERR="Could not process rule: No such file or directory"
+    export STUB_TAMPER_CHAIN=extra
+    if fw_apply_install_isolation_kernel adguardvpn_fw output >/dev/null 2>&1; then
+        _bad "cgroup-free isolation read-back rejects an extra isolation accept"
+    else
+        _ok "cgroup-free isolation read-back rejects an extra isolation accept"
+    fi
+    unset STUB_TAMPER_CHAIN
+    export STUB_CHECK_RC=0
+    export STUB_STDERR=""
 }
 
 test_verify_fails_when_safe_publication_fails() {
     _reset
     _install_verified "$_TUN_RULE"
-    local safe_before
+    local safe_before live_before
     safe_before=$(cat "$WORK/state/last-safe.json")
     fw_apply_install "$_CTL_RULE" adguardvpn_fw output >/dev/null 2>&1
+    live_before=$(cat "$WORK/store")
     mv "$WORK/state/last-safe.json" "$WORK/state/last-safe.json.saved"
     mkdir "$WORK/state/last-safe.json"
     if fw_apply_verify adguardvpn_fw >/dev/null 2>&1; then
@@ -594,6 +1094,14 @@ test_verify_fails_when_safe_publication_fails() {
         _ok "previous safe metadata is preserved for recovery"
     else
         _bad "previous safe metadata is preserved for recovery"
+    fi
+    # The promotion step is metadata-only: the live table was hash-verified
+    # immediately before it, so it must stay exactly as verified.  Reverting it
+    # here would widen the window instead of closing it.
+    if [ "$(cat "$WORK/store")" = "$live_before" ]; then
+        _ok "failed promotion leaves the verified live table in place"
+    else
+        _bad "failed promotion leaves the verified live table in place"
     fi
 }
 
@@ -668,23 +1176,20 @@ test_require_nft_fails_closed() {
 
 # ---------------------------------------------------------------------------
 
-TEST_SUMMARY_DONE=false
-TEST_SUMMARY_RC=0
-
+# test_summary is the EXIT trap.  A trap that only returns does not publish its
+# return value as the script's status, so the harness must exit explicitly: a
+# summary that printed failures and then let the script exit 0 made
+# run_tests.sh report a green gate.  A status the trap entered with is
+# preserved, never overwritten with 0.
 test_summary() {
-    if [ "$TEST_SUMMARY_DONE" = "true" ]; then
-        return "$TEST_SUMMARY_RC"
-    fi
-    TEST_SUMMARY_DONE=true
+    local status=$?
     rm -rf "$WORK"
     echo ""
     echo "firewall_apply: ${PASS} passed, ${FAIL} failed"
-    if [ "$FAIL" -eq 0 ]; then
-        TEST_SUMMARY_RC=0
-    else
-        TEST_SUMMARY_RC=1
+    if [ "$FAIL" -ne 0 ]; then
+        status=1
     fi
-    return "$TEST_SUMMARY_RC"
+    exit "$status"
 }
 
 trap test_summary EXIT
@@ -715,12 +1220,27 @@ test_rollback_refuses_stale_mode_context
 test_rollback_refuses_tampered_safe_record
 test_publish_refuses_symlink_target
 test_install_fails_when_candidate_publication_fails
+test_first_install_failure_switches_to_isolation
+test_rollback_verification_failure_switches_to_isolation
 test_verify_fails_when_safe_publication_fails
+test_isolation_readback_rejects_drop_in_another_chain
+test_isolation_readback_rejects_foreign_allow_rule
+test_isolation_does_not_need_the_iface_map
+test_isolation_readback_rejects_widened_rule
+test_isolation_readback_rejects_rule_without_comment
+test_isolation_readback_rejects_extra_isolation_rule
+test_isolation_readback_normalizes_live_counters
+test_isolation_without_cgroup_support_uses_cgroup_free_variant
+test_socket_cgroup_probe_reports_and_caches_capability
+test_isolation_with_cgroup_support_keeps_the_cgroup_variant
+test_isolation_retries_cgroup_free_when_the_apply_rejects_the_selector
+test_install_isolation_reports_success_after_cgroup_rejection
+test_cgroup_free_isolation_readback_rejects_widened_rule
+test_isolation_readback_tolerates_kernel_l4proto_numbers
+test_cgroup_free_isolation_readback_tolerates_kernel_l4proto_numbers
+test_cgroup_free_isolation_readback_rejects_extra_rule
 test_hash_ignores_counters
 test_hash_detects_extra_rule_with_counters
 test_remove_deletes_owned_table_and_state
 test_remove_aborts_before_table_when_state_cannot_be_removed
 test_require_nft_fails_closed
-
-test_summary
-exit $?

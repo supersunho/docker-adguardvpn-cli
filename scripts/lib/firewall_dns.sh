@@ -11,7 +11,9 @@
 # listener owns a pidfile carrying its PID, exact listener spec and a random
 # generation; stop only signals a PID whose cmdline still matches that spec and
 # whose generation matches when it can be read.  No supervisor marker is ever
-# trusted: fw_dns_ready re-checks live processes and listening sockets.
+# trusted: fw_dns_ready re-checks live processes, listening sockets and socket
+# ownership -- the socket inode that owns the port must be reachable from the
+# recorded listener's own descriptor table.
 #
 # Upstream selection:
 #   ADGUARD_USE_CUSTOM_DNS=true  -> ADGUARD_CUSTOM_DNS (default 1.1.1.1)
@@ -41,6 +43,25 @@ FW_DNS_SOCAT_TIMEOUT="${FW_DNS_SOCAT_TIMEOUT:-8}"
 FW_DNS_QUERY_TIMEOUT="${FW_DNS_QUERY_TIMEOUT:-3}"
 FW_DNS_DEADLINE="${FW_DNS_DEADLINE:-6}"
 FW_DNS_UPSTREAM_PORT="${FW_DNS_UPSTREAM_PORT:-53}"
+
+# Canonical upstream address parsing is shared with the per-query worker
+# (scripts/firewall-dns-query.sh), so it lives in its own module instead of
+# being forked into both files.  scripts/utils.sh loads that module before this
+# one, so the loader path needs nothing here; a consumer that sources this file
+# directly (the DNS test harnesses) has not gone through the loader and still
+# needs it, so it is loaded here as a fallback.  Without the parser the
+# embedded-resolver guard cannot run.
+if ! declare -F _fw_dns_normalize_target >/dev/null 2>&1; then
+    _fw_dns_addr_dir="${BASH_SOURCE[0]%/*}"
+    [ "$_fw_dns_addr_dir" != "${BASH_SOURCE[0]}" ] || _fw_dns_addr_dir="."
+    # shellcheck source=dns_address.sh
+    source "${_fw_dns_addr_dir}/dns_address.sh" || {
+        printf '%s\n' "[firewall_dns] ERROR cannot load the shared DNS address module" >&2
+        unset _fw_dns_addr_dir
+        return 1
+    }
+    unset _fw_dns_addr_dir
+fi
 
 _fw_dns_log() {
     if declare -F log >/dev/null 2>&1; then
@@ -158,9 +179,9 @@ _fw_dns_raw_upstream_source() {
 
 # _fw_dns_select_upstreams <mode> — validated, space separated resolver list.
 _fw_dns_select_upstreams() {
-    local mode="$1" raw token selected="" tunnel="" captured=0
+    local mode="$1" raw token selected="" tunnel="" captured=0 canonical=""
     local -a tokens=()
-    local saw_hostname=0 saw_embedded=0
+    local saw_hostname=0 saw_embedded=0 saw_ambiguous=0
     local doh="${ADGUARD_FIREWALL_DOH:-}" address
 
     if [ -n "$doh" ]; then
@@ -216,7 +237,16 @@ _fw_dns_select_upstreams() {
         [ "$token" = "nameserver" ] && continue
         token="${token#[}"
         token="${token%]}"
-        if [ "$token" = "127.0.0.11" ]; then
+        # The comparison below must run on a canonical address: "127.0.0.011"
+        # reaches the same socket as "127.0.0.11" through libc, so the raw text
+        # is refused when its notation is ambiguous instead of being guessed.
+        if ! canonical=$(_fw_dns_normalize_target "$token"); then
+            _fw_dns_log WARN "ignoring resolver $token: ambiguous IPv4 notation (leading zero) could name a different address"
+            saw_ambiguous=1
+            continue
+        fi
+        token="$canonical"
+        if _fw_dns_is_embedded_resolver "$token"; then
             _fw_dns_log WARN "ignoring Docker's embedded resolver 127.0.0.11 as a DNS upstream"
             saw_embedded=1
             continue
@@ -261,6 +291,8 @@ _fw_dns_select_upstreams() {
     if [ -z "$selected" ]; then
         if [ "$saw_hostname" -eq 1 ]; then
             _fw_dns_log ERROR "no usable DNS resolver: hostname resolvers require SOCKS mode"
+        elif [ "$saw_ambiguous" -eq 1 ]; then
+            _fw_dns_log ERROR "no usable DNS resolver: ambiguous addresses were refused (leading zero notation)"
         elif [ "$saw_embedded" -eq 1 ]; then
             _fw_dns_log ERROR "no usable DNS resolver: only Docker's embedded resolver was captured (no fallback allowed)"
         else
@@ -334,6 +366,94 @@ _fw_dns_socket_present() {
     ' "$root/net/$file"
 }
 
+# _fw_dns_socket_inodes <udp|tcp> <ipv4|ipv6> — inodes of the listening sockets
+# that currently own the configured loopback address/port.  The socket inode is
+# the only stable link between the kernel socket table and a process descriptor
+# table: an address/port pair alone cannot tell our listener from a process that
+# grabbed the port in the window between the PID check and the socket check.
+_fw_dns_socket_inodes() {
+    local proto="$1" family="$2" root file addr port state
+    root="${FW_DNS_PROC:-/proc}"
+    port=$(printf '%04X' "$FW_DNS_PORT")
+
+    case "$proto:$family" in
+        tcp:ipv4) file=tcp; addr=0100007F; state=0A ;;
+        tcp:ipv6) file=tcp6; addr=00000000000000000000000001000000; state=0A ;;
+        udp:ipv4) file=udp; addr=0100007F; state=07 ;;
+        udp:ipv6) file=udp6; addr=00000000000000000000000001000000; state=07 ;;
+        *) return 1 ;;
+    esac
+    [ -r "$root/net/$file" ] || return 1
+    awk -v a="$addr:$port" -v s="$state" '
+        toupper($2) == toupper(a) && toupper($4) == toupper(s) && $10 != "" { print $10 }
+    ' "$root/net/$file"
+}
+
+# _fw_dns_pid_socket_inodes <pid> — socket inodes reachable from the process
+# descriptor table.  Fails when the table cannot be read: "could not look" is
+# never treated as "owns it".
+_fw_dns_pid_socket_inodes() {
+    local pid="$1" root fd link inode seen=""
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    root="${FW_DNS_PROC:-/proc}"
+    [ -d "$root/$pid/fd" ] || return 1
+    for fd in "$root/$pid/fd"/*; do
+        link=$(readlink -- "$fd" 2>/dev/null) || continue
+        case "$link" in
+            socket:\[*\])
+                inode="${link#socket:[}"
+                inode="${inode%]}"
+                case "$inode" in
+                    ''|*[!0-9]*) continue ;;
+                esac
+                printf '%s\n' "$inode"
+                seen=1
+                ;;
+        esac
+    done
+    [ -n "$seen" ]
+}
+
+# _fw_dns_fd_ownership_verified <udp|tcp> <ipv4|ipv6> <pid> — the listener PID
+# must hold a descriptor for the inode that owns the listening socket.  A
+# restarted listener, a foreign process on the same address/port or an
+# unreadable descriptor table all fail this check.
+_fw_dns_fd_ownership_verified() {
+    local proto="$1" family="$2" pid="$3" net_inodes pid_inodes inode
+    net_inodes=$(_fw_dns_socket_inodes "$proto" "$family") || return 1
+    [ -n "$net_inodes" ] || return 1
+    pid_inodes=$(_fw_dns_pid_socket_inodes "$pid") || return 1
+    [ -n "$pid_inodes" ] || return 1
+    pid_inodes=$(printf '%s' "$pid_inodes" | tr '\n' ' ')
+    for inode in $net_inodes; do
+        case " $pid_inodes " in
+            *" $inode "*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# _fw_dns_listener_verified <udp|tcp> <ipv4|ipv6> <pidfile-name> — readiness of
+# one listener: the socket must be listening AND the recorded PID must own it.
+# Every rejection is logged with its evidence so a stolen or restarted port is
+# diagnosable instead of a silent "not ready".
+_fw_dns_listener_verified() {
+    local proto="$1" family="$2" name="$3" pid net_inodes held
+    pid=$(_fw_dns_pidfile_pid "$(_fw_dns_state_file "$name.pid")")
+
+    if ! _fw_dns_socket_present "$proto" "$family"; then
+        _fw_dns_log WARN "DNS listener ${name}: no ${proto}/${family} socket on the owned address and port ${FW_DNS_PORT}"
+        return 1
+    fi
+    if ! _fw_dns_fd_ownership_verified "$proto" "$family" "$pid"; then
+        net_inodes=$(_fw_dns_socket_inodes "$proto" "$family" 2>/dev/null) || net_inodes=""
+        held=$(_fw_dns_pid_socket_inodes "$pid" 2>/dev/null | tr '\n' ' ') || held=""
+        _fw_dns_log ERROR "DNS listener ${name}: pid ${pid:-unknown} does not own the ${proto}/${family} socket on port ${FW_DNS_PORT} (socket inodes: ${net_inodes:-unavailable}; pid socket inodes: ${held:-unavailable}) — the proxy is not ready"
+        return 1
+    fi
+    return 0
+}
+
 # ---------------------------------------------------------------------------
 # Lifecycle
 # ---------------------------------------------------------------------------
@@ -363,17 +483,22 @@ _fw_dns_pidfile_ok() {
     _fw_dns_pid_owned "$pid" "$spec" "$generation"
 }
 
-# fw_dns_ready — all four owned listeners are alive and bound on loopback.
+# fw_dns_ready — all four owned listeners are alive, bound on loopback AND still
+# owned by the process recorded in their pidfile.  PID liveness and port
+# listening are checked separately, so a restarted listener (or a foreign
+# process that grabbed the port in the gap) is not enough to look ready: the
+# socket inode must be reachable from the listener's own descriptor table.  An
+# unverifiable descriptor table fails readiness instead of passing it.
 fw_dns_ready() {
     local name
     [ -x "$(_fw_dns_handler_path)" ] || return 1
     for name in udp4 udp6 tcp4 tcp6; do
         _fw_dns_pidfile_ok "$name" || return 1
     done
-    _fw_dns_socket_present udp ipv4 || return 1
-    _fw_dns_socket_present udp ipv6 || return 1
-    _fw_dns_socket_present tcp ipv4 || return 1
-    _fw_dns_socket_present tcp ipv6 || return 1
+    _fw_dns_listener_verified udp ipv4 udp4 || return 1
+    _fw_dns_listener_verified udp ipv6 udp6 || return 1
+    _fw_dns_listener_verified tcp ipv4 tcp4 || return 1
+    _fw_dns_listener_verified tcp ipv6 tcp6 || return 1
     return 0
 }
 
