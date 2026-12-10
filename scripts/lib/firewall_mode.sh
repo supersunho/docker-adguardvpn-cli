@@ -327,6 +327,73 @@ _fw_mode_socks_listener_rule() {
         "$family" "$host" "$port"
 }
 
+# _fw_mode_dns_bind_token <addr> — canonical name of one of the two loopback
+# addresses the managed DNS listener binds (127.0.0.1 and ::1), or empty for
+# any other address.  A different loopback address (127.0.0.2) is a distinct
+# bind and cannot collide with the resolver, so it is not normalized.
+_fw_mode_dns_bind_token() {
+    local addr="${1:-}" canonical IFS=$' \t\n'
+    local -a words=()
+    case "$addr" in
+        ::[fF][fF][fF][fF]:127.0.0.1|0:0:0:0:0:[fF][fF][fF][fF]:127.0.0.1)
+            addr="${addr##*:}"
+            ;;
+    esac
+    case "$addr" in
+        *:*)
+            read -r -a words <<<"$(_fw_policy_v6_to_words "$addr")" || return 1
+            [ "${#words[@]}" -eq 8 ] || return 1
+            [ "${words[0]}${words[1]}${words[2]}${words[3]}${words[4]}${words[5]}${words[6]}${words[7]}" = \
+                "00000000000000000000000000000001" ] || return 1
+            printf '::1'
+            ;;
+        *)
+            canonical=$(_fw_policy_v4_to_int "$addr") || return 1
+            [ "$canonical" = "$(( 127 << 24 | 1 ))" ] || return 1
+            printf '127.0.0.1'
+            ;;
+    esac
+}
+
+# fw_mode_check_listener_ports <mode> — refuse a SOCKS5 listener that would
+# contend with the managed loopback DNS listener for the same address:port.
+# The DNS proxy binds 127.0.0.1:1053 and [::1]:1053 (TCP and UDP) in every
+# protected mode; the SOCKS listener binds
+# ADGUARD_SOCKS5_HOST:ADGUARD_SOCKS5_PORT in SOCKS mode.  A shared
+# address:port makes activation fail later at bind time with an unrelated
+# error, so the conflict is refused here, once, before any policy is built.
+# TUN mode runs no SOCKS listener, so the configured port is inert there.
+fw_mode_check_listener_ports() {
+    local mode="$1" host port bind dns_port conflict_port=""
+    [ "$(fw_mode_normalize "$mode")" = "$FW_MODE_SOCKS" ] || return 0
+    port="${ADGUARD_SOCKS5_PORT:-1080}"
+    # The config schema accepts a zero-padded port ("01053"), which still binds
+    # port 1053, so the comparison is made on the canonical decimal spelling.
+    case "$port" in
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    port="${port#"${port%%[!0]*}"}"
+    [ -n "$port" ] || return 0
+    # The managed listener binds FW_DNS_PORT (firewall_dns.sh) and the policy is
+    # rendered from FW_MODE_DNS_PORT; both are the same 1053 by default.  A
+    # SOCKS port matching either one still contends for the address:port, so
+    # the judgement is centralised here instead of drifting with one knob.
+    for dns_port in "$FW_MODE_DNS_PORT" "${FW_DNS_PORT:-$FW_MODE_DNS_PORT}"; do
+        dns_port="${dns_port#"${dns_port%%[!0]*}"}"
+        [ "$dns_port" = "$port" ] || continue
+        conflict_port="$dns_port"
+        break
+    done
+    [ -n "$conflict_port" ] || return 0
+    host="${ADGUARD_SOCKS5_HOST:-127.0.0.1}"
+    bind=$(_fw_mode_dns_bind_token "$host") || return 0
+    case "$bind" in
+        *:*) bind="[${bind}]" ;;
+    esac
+    _fw_mode_log ERROR "ADGUARD_SOCKS5_PORT=$port conflicts with the managed DNS listener on ${bind}:${conflict_port} (tcp and udp); choose a different SOCKS5 port"
+    return 1
+}
+
 # _fw_mode_endpoint_rules <tuples> — one exact transport rule per verified
 # tuple.  Endpoint identity is the trusted cgroup; the destination alone is
 # never the boundary.
@@ -414,6 +481,10 @@ fw_mode_build() {
             return 1
             ;;
     esac
+
+    # One place decides whether the configured listeners can coexist at all,
+    # before a policy is generated or any nft state is touched.
+    fw_mode_check_listener_ports "$mode" || return 1
 
     batch="$(_fw_mode_nd_rule "$stage")"
     batch+=$'\n'"$(_fw_mode_trusted_loopback_rules "$stage")"

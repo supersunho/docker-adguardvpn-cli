@@ -303,6 +303,98 @@ test_non_loopback_socks_host_refused() {
     fi
 }
 
+test_socks_port_dns_listener_conflict_refused() {
+    _reset
+    export ADGUARD_SOCKS5_HOST="127.0.0.1"
+    export ADGUARD_SOCKS5_PORT="1053"
+    local out rc=0
+    out=$(fw_mode_build SOCKS "" eth0 lo 2>&1 >/dev/null) || rc=$?
+    if [ "$rc" -ne 0 ] && \
+       printf '%s\n' "$out" | grep -q 'ADGUARD_SOCKS5_PORT=1053' && \
+       printf '%s\n' "$out" | grep -q '127.0.0.1:1053'; then
+        _ok "SOCKS port colliding with the managed DNS listener is refused by name"
+    else
+        _bad "SOCKS port colliding with the managed DNS listener is refused by name (rc=$rc out=$out)"
+    fi
+}
+
+test_socks_port_dns_conflict_follows_ipv6_bind() {
+    _reset
+    export ADGUARD_SOCKS5_HOST="::1"
+    export ADGUARD_SOCKS5_PORT="1053"
+    local out rc=0
+    out=$(fw_mode_build SOCKS "" eth0 lo 2>&1 >/dev/null) || rc=$?
+    if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q '\[::1\]:1053'; then
+        _ok "the conflict check follows the configured IPv6 loopback listener"
+    else
+        _bad "the conflict check follows the configured IPv6 loopback listener (rc=$rc out=$out)"
+    fi
+}
+
+test_dns_port_conflict_follows_configured_port() {
+    _reset
+    local saved_dns_port="$FW_MODE_DNS_PORT" out rc=0
+    FW_MODE_DNS_PORT=5353
+    export ADGUARD_SOCKS5_HOST="127.0.0.1"
+    export ADGUARD_SOCKS5_PORT="5353"
+    out=$(fw_mode_build SOCKS "" eth0 lo 2>&1 >/dev/null) || rc=$?
+    FW_MODE_DNS_PORT="$saved_dns_port"
+    if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q '5353'; then
+        _ok "the conflict is judged against the DNS port constant, not a literal"
+    else
+        _bad "the conflict is judged against the DNS port constant, not a literal (rc=$rc out=$out)"
+    fi
+}
+
+test_padded_socks_port_is_still_a_conflict() {
+    _reset
+    export ADGUARD_SOCKS5_HOST="127.0.0.1"
+    export ADGUARD_SOCKS5_PORT="01053"
+    if ! fw_mode_build SOCKS "" eth0 lo >/dev/null 2>&1; then
+        _ok "a zero-padded SOCKS port is compared by value, not by spelling"
+    else
+        _bad "a zero-padded SOCKS port is compared by value, not by spelling"
+    fi
+}
+
+test_conflict_covers_the_listener_dns_port_knob() {
+    _reset
+    # firewall_dns.sh binds FW_DNS_PORT; the policy uses FW_MODE_DNS_PORT.  A
+    # SOCKS port matching the listener knob is a conflict even when the two
+    # DNS knobs have drifted apart.
+    local out rc=0
+    out=$(FW_MODE_DNS_PORT=5353 FW_DNS_PORT=1053 ADGUARD_SOCKS5_HOST=127.0.0.1 \
+        ADGUARD_SOCKS5_PORT=1053 fw_mode_build SOCKS "" eth0 lo 2>&1 >/dev/null) || rc=$?
+    if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q '127.0.0.1:1053'; then
+        _ok "the conflict covers the listener DNS port, not only the policy knob"
+    else
+        _bad "the conflict covers the listener DNS port, not only the policy knob (rc=$rc out=$out)"
+    fi
+}
+
+test_distinct_loopback_bind_is_not_a_dns_conflict() {
+    _reset
+    export ADGUARD_SOCKS5_HOST="127.0.0.2"
+    export ADGUARD_SOCKS5_PORT="1053"
+    if fw_mode_build SOCKS "" eth0 lo >/dev/null 2>&1; then
+        _ok "a distinct loopback address is not a DNS listener bind conflict"
+    else
+        _bad "a distinct loopback address is not a DNS listener bind conflict"
+    fi
+}
+
+test_tun_mode_has_no_socks_listener_to_conflict() {
+    _reset
+    export ADGUARD_SOCKS5_PORT="1053"
+    local batch
+    if batch=$(fw_mode_build TUN tun0 eth0 lo 2>/dev/null) && \
+       ! printf '%s\n' "$batch" | grep -q 'class=socks-listener'; then
+        _ok "TUN mode builds no SOCKS listener, so the port cannot collide"
+    else
+        _bad "TUN mode builds no SOCKS listener, so the port cannot collide"
+    fi
+}
+
 test_unknown_mode_refused() {
     _reset
     if fw_mode_build QUIC "" eth0 lo >/dev/null 2>&1; then
@@ -756,11 +848,20 @@ test_refresh_unknown_mode_refused() {
 
 # ---------------------------------------------------------------------------
 
+# test_summary is the EXIT trap.  A trap that only returns does not publish its
+# return value as the script's status, so the harness must exit explicitly: a
+# summary that printed failures and then let the script exit 0 made
+# run_tests.sh report a green gate.  A status the trap entered with is
+# preserved, never overwritten with 0.
 test_summary() {
+    local status=$?
     rm -rf "$WORK"
     echo ""
     echo "firewall_mode: ${PASS} passed, ${FAIL} failed"
-    [ "$FAIL" -eq 0 ]
+    if [ "$FAIL" -ne 0 ]; then
+        status=1
+    fi
+    exit "$status"
 }
 
 trap test_summary EXIT
@@ -781,6 +882,13 @@ test_protected_policy_requires_endpoint_context
 test_socks_policy_has_listener
 test_socks_listener_uses_configured_host_and_port
 test_non_loopback_socks_host_refused
+test_socks_port_dns_listener_conflict_refused
+test_socks_port_dns_conflict_follows_ipv6_bind
+test_dns_port_conflict_follows_configured_port
+test_padded_socks_port_is_still_a_conflict
+test_conflict_covers_the_listener_dns_port_knob
+test_distinct_loopback_bind_is_not_a_dns_conflict
+test_tun_mode_has_no_socks_listener_to_conflict
 test_unknown_mode_refused
 test_configured_endpoint_is_trusted
 test_persisted_endpoint_tuple_reaches_policy
