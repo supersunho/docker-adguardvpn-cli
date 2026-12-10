@@ -97,6 +97,28 @@ docker create --name adguard-uat-client --network "container:$gateway" \
 bash "$admit" "$gateway" adguard-uat-client
 ```
 
+`admit-workload.sh`는 컨테이너를 시작하기 전에 다음을 확인하고, 하나라도 어긋나면 stderr에 수정 방법을 출력하고 종료 코드 70으로 거부한다.
+
+- 워크로드에 `NET_RAW`가 남아 있지 않을 것. Docker는 `NET_RAW`를 기본 capability로 주므로 `--cap-drop NET_RAW` 또는 `--cap-drop ALL`이 필요하다. `--cap-add NET_RAW`로 다시 넣은 경우도 거부한다. `NET_RAW`는 `AF_PACKET` 원시 소켓을 열 수 있어, `inet OUTPUT` 훅에만 설치된 정책을 거치지 않고 터널 밖으로 직접 송신할 수 있다.
+- `--cgroup-parent`가 gateway cgroup 자신이나 그 하위를 가리키지 않을 것. 그런 배치는 방화벽이 워크로드 트래픽을 신뢰된 gateway 트래픽으로 분류하게 만든다. 경로는 gateway 컨테이너 내부에서 읽으므로 원격 Docker daemon이나 context를 쓰더라도 daemon 호스트 기준으로 판정한다. 경로를 읽을 수 없으면(중지·일시정지, exec 불가, cgroup v1, private cgroup namespace) 비기본 `--cgroup-parent`는 거부된다. 기본 배치(옵션 생략)를 사용한다.
+- gateway 네트워크 네임스페이스 공유, stopped 상태, `--restart=no`, 그리고 privileged·`NET_ADMIN`·`SYS_ADMIN`·`ALL` 미부여.
+
+기본 capability로 만든 워크로드는 거부되어야 한다. 다음으로 admission이 실제로 `NET_RAW`를 막는지 확인한다.
+
+```bash
+docker create --name adguard-uat-client-bad --network "container:$gateway" \
+  --platform "$UAT_PLATFORM" --pull never --restart=no \
+  --entrypoint sleep "$UAT_IMAGE" infinity
+if bash "$admit" "$gateway" adguard-uat-client-bad; then
+  echo "UNEXPECTED: admission accepted the default capability set" >&2
+else
+  echo "OK: admission rejected the default capability set"
+fi
+docker rm -f adguard-uat-client-bad
+```
+
+거부 메시지에는 `recreate it with --cap-drop NET_RAW or --cap-drop ALL`이 포함된다. 같은 방식으로 gateway cgroup을 `--cgroup-parent`로 지정한 워크로드가 `is the gateway cgroup or below it` 메시지와 함께 거부되는지 확인할 수 있다.
+
 TUN 확인에서는 workload 네트워크에서 터널로 바인딩한 HTTPS가 응답하는지 확인한다. 아래 예시는 기본 터널 이름 `tun0`을 사용한다.
 
 ```bash
@@ -127,7 +149,7 @@ TUN 자동 재연결을 평가하려면 `ADGUARD_AUTO_RECONNECT=true` 상태에�
 - **Recreate** — workload를 먼저 멈추고 시험용 workload 컨테이너만 제거한다. `uat up -d --force-recreate gateway` 후 인증과 readiness를 확인한다. `gateway=$(uat ps -q gateway)`를 다시 실행한 뒤 새 ID에 연결된 workload를 §4대로 만든다. Gateway를 교체한 뒤 이전 참조는 admission에서 거부된다.
 - **복귀** — 시험 workload와 gateway를 멈춘다. `uat down`은 `-v` 없이 실행해 시험 볼륨을 보존한다. 기존 버전은 이전에 보존한 이미지 ID 또는 digest와 이전 Compose 및 설정으로 복귀한다. 원래 배포의 데이터 볼륨은 그 배포에서만 사용한다. 시험 볼륨을 운영 볼륨과 교환하지 않는다.
 
-호스트와 Docker daemon을 신뢰해야 한다. Workload는 gateway와 다른 cgroup에 두고 privileged, `NET_ADMIN`, `SYS_ADMIN`, Docker 소켓, 독립 restart 정책을 부여하지 않는다. 정책 손실을 감지하면 readiness는 닫히지만, 권한 있는 조작으로 규칙이 제거된 직후부터 감지까지 패킷 차단은 보장되지 않는다.
+호스트와 Docker daemon을 신뢰해야 한다. Workload는 gateway와 다른 cgroup에 두고 privileged, `NET_ADMIN`, `SYS_ADMIN`, `NET_RAW`, Docker 소켓, 독립 restart 정책을 부여하지 않는다. `admit-workload.sh`는 시작 전에 `NET_RAW` 제거(`--cap-drop NET_RAW` 또는 `--cap-drop ALL`)와 gateway cgroup 밖 배치를 확인하고, 확인할 수 없으면 거부한다. 정책 손실을 감지하면 readiness는 닫히지만, 권한 있는 조작으로 규칙이 제거된 직후부터 감지까지 패킷 차단은 보장되지 않는다.
 
 ## 6. 신규 설정과 지원 환경
 

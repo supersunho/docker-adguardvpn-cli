@@ -182,7 +182,7 @@ services:
 
 Start the gateway with `docker compose -f docker-compose.yml -f compose.firewall.yml up -d`. With `docker run`, use `--cgroupns host`. The Linux Docker host needs cgroup v2 and nftables `socket cgroupv2` support. The gateway needs `NET_ADMIN`, and TUN also needs `/dev/net/tun`.
 
-1. Create the workload stopped, in a separate Docker cgroup with `--network container:adguard-vpn-cli` and `--restart=no`. Keep `NET_ADMIN`, `SYS_ADMIN`, privileged mode, and the Docker socket disabled for the workload.
+1. Create the workload stopped, in a separate Docker cgroup with `--network container:adguard-vpn-cli` and `--restart=no`. Keep `NET_ADMIN`, `SYS_ADMIN`, privileged mode, and the Docker socket disabled for the workload. Drop `NET_RAW` (or `ALL`) from the workload's capabilities as well — recreate it with `--cap-drop NET_RAW` or `--cap-drop ALL`: `NET_RAW` is in Docker's default capability set, so a workload that keeps it can send raw `AF_PACKET` frames that bypass the gateway's outbound policy, and admission refuses it.
 2. Admit it from the host with `bash scripts/admit-workload.sh adguard-vpn-cli <workload>` after the gateway is ready. Verify VPN egress and DNS from the workload using the [User Acceptance Guide](USER-ACCEPTANCE-GUIDE.md).
 3. Stop workloads before restarting the gateway and repeat admission after readiness. After a gateway recreate, recreate workloads with its new namespace reference.
 
