@@ -74,8 +74,29 @@ source "${PROJECT_DIR}/scripts/lib/reconnect.sh"
 
 PASS=0
 FAIL=0
+SKIP=0
 _ok() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 _bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
+_skip() { echo "  SKIP: $1"; SKIP=$((SKIP + 1)); }
+
+# _require_flock <case name> — the single-owner lock is a util-linux kernel
+# flock and rc_reconnect_acquire refuses to run without it.  Every case that
+# needs a real owner (the lock cases and the whole run path, which acquires the
+# lock first) can only fail on a host without flock(1) — macOS ships none —
+# so report an explicit SKIP with the reason instead of a silent pass or an
+# environment failure.
+_require_flock() {
+    command -v flock >/dev/null 2>&1 && return 0
+    # A SKIP is a macOS exception only: on Linux a missing util-linux flock means
+    # the single-owner lock cannot be verified, which is a gate failure rather
+    # than a suite that silently reports fewer cases.
+    if [ "$(uname -s)" = "Darwin" ]; then
+        _skip "$1: util-linux flock(1) is not installed on this host"
+    else
+        _bad "$1: util-linux flock(1) is required on $(uname -s)"
+    fi
+    return 1
+}
 
 _reset() {
     rc_reconnect_release >/dev/null 2>&1 || true
@@ -213,6 +234,7 @@ test_internal_deadlines_are_fixed() {
 # ---------------------------------------------------------------------------
 
 test_single_owner_lock() {
+    _require_flock "only one reconnect owner may hold the lock" || return 0
     _reset
     local ok=0
     rc_reconnect_acquire && ok=$((ok + 1))
@@ -226,6 +248,7 @@ test_single_owner_lock() {
 }
 
 test_lock_released_after_run() {
+    _require_flock "lock is released after a reconnect run" || return 0
     _reset
     export ADGUARD_AUTO_RECONNECT=true
     local rc=0 free=0
@@ -240,6 +263,7 @@ test_lock_released_after_run() {
 }
 
 test_lock_file_is_not_unlinked_on_release() {
+    _require_flock "release keeps the shared lock inode" || return 0
     _reset
     local existed=0
     rc_reconnect_acquire || true
@@ -253,6 +277,7 @@ test_lock_file_is_not_unlinked_on_release() {
 }
 
 test_lock_survives_owner_death() {
+    _require_flock "a live owner excludes others and an exited owner's flock is released" || return 0
     _reset
     # Kernel flock releases on process exit/signal.  This fixture uses a normal
     # exit because the local harness flock builtin does not emulate signals.
@@ -297,6 +322,7 @@ test_lock_survives_owner_death() {
 }
 
 test_lock_released_after_failed_run() {
+    _require_flock "lock is released when a reconnect attempt fails" || return 0
     _reset
     export ADGUARD_AUTO_RECONNECT=true
     export ADGUARD_RECONNECT_MAX_ATTEMPTS=1
@@ -373,6 +399,7 @@ test_run_disabled_returns_nonzero() {
 }
 
 test_run_succeeds_when_vpn_returns() {
+    _require_flock "run succeeds when the VPN comes back" || return 0
     _reset
     export ADGUARD_AUTO_RECONNECT=true
     if rc_reconnect_run TUN JP >/dev/null 2>&1; then
@@ -432,6 +459,7 @@ test_run_never_retries_leak() {
 }
 
 test_requested_location_then_fastest_failover() {
+    _require_flock "requested location is retried, then the real --fastest selector" || return 0
     _reset
     export ADGUARD_AUTO_RECONNECT=true
     export ADGUARD_RECONNECT_MAX_ATTEMPTS=3
@@ -455,6 +483,7 @@ test_requested_location_then_fastest_failover() {
 # ---------------------------------------------------------------------------
 
 test_firewall_callbacks_wrap_reconnect() {
+    _require_flock "firewall callbacks run before disruption and after Connected" || return 0
     _reset
     export ADGUARD_AUTO_RECONNECT=true
     export ADGUARD_PREVENTIVE_FIREWALL=true
@@ -516,6 +545,7 @@ test_failing_before_callback_fails_before_connect() {
 }
 
 test_missing_after_callback_fails_closed() {
+    _require_flock "missing after-reconnect callback fails closed after one connect" || return 0
     _reset
     export ADGUARD_AUTO_RECONNECT=true
     export ADGUARD_PREVENTIVE_FIREWALL=true
@@ -531,6 +561,7 @@ test_missing_after_callback_fails_closed() {
 }
 
 test_failing_after_callback_fails_closed() {
+    _require_flock "a failing after-reconnect callback fails closed without retrying" || return 0
     _reset
     export ADGUARD_AUTO_RECONNECT=true
     export ADGUARD_PREVENTIVE_FIREWALL=true
@@ -547,6 +578,7 @@ test_failing_after_callback_fails_closed() {
 }
 
 test_after_callback_not_called_without_connection() {
+    _require_flock "after-reconnect callback is not called without a Connected VPN" || return 0
     _reset
     export ADGUARD_AUTO_RECONNECT=true
     export ADGUARD_PREVENTIVE_FIREWALL=true
@@ -619,13 +651,170 @@ test_backoff_cannot_exceed_sequence_budget() {
 }
 
 # ---------------------------------------------------------------------------
+# Decimal normalisation and arithmetic-failure propagation
+# ---------------------------------------------------------------------------
 
+# ADGUARD_RECONNECT_BACKOFF_SECONDS=08 passes the config schema (^[0-9]+$) but
+# bash reads it as an invalid octal literal inside $(( ... )), so the backoff
+# computation used to fail with "value too great for base" and the caller went
+# on with an empty delay.  The value is now read as base 10 at the point of use.
+test_backoff_accepts_leading_zero_notation() {
+    _reset
+    export ADGUARD_RECONNECT_BACKOFF_SECONDS=08
+    local a b c
+    a=$(rc_reconnect_backoff_for 1) || a="error"
+    b=$(rc_reconnect_backoff_for 2) || b="error"
+    c=$(rc_reconnect_backoff_for 3) || c="error"
+    if [ "$a" = "8" ] && [ "$b" = "16" ] && [ "$c" = "32" ]; then
+        _ok "a leading-zero backoff is read as decimal (08 -> 8,16,32)"
+    else
+        _bad "a leading-zero backoff is read as decimal (got ${a}/${b}/${c})"
+    fi
+
+    export ADGUARD_RECONNECT_BACKOFF_SECONDS=0008
+    if [ "$(rc_reconnect_backoff_for 2)" = "16" ]; then
+        _ok "several leading zeros are normalised too (0008 -> 8)"
+    else
+        _bad "several leading zeros are normalised too (got $(rc_reconnect_backoff_for 2))"
+    fi
+}
+
+test_max_attempts_accepts_leading_zero_notation() {
+    _reset
+    export ADGUARD_RECONNECT_MAX_ATTEMPTS=03
+    if [ "$(rc_reconnect_max_attempts)" = "3" ]; then
+        _ok "a leading-zero attempt budget is read as decimal"
+    else
+        _bad "a leading-zero attempt budget is read as decimal (got $(rc_reconnect_max_attempts))"
+    fi
+}
+
+test_cli_run_accepts_leading_zero_deadline() {
+    _reset
+    local rc=0
+    rc_cli_run 08 status >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ] && grep -q '^status$' "$STUB_LOG"; then
+        _ok "rc_cli_run accepts a leading-zero deadline"
+    else
+        _bad "rc_cli_run accepts a leading-zero deadline (rc=${rc})"
+    fi
+}
+
+test_backoff_arithmetic_failure_is_propagated() {
+    _reset
+    local saved rc=0
+    saved=$(declare -f rc_reconnect_backoff)
+    rc_reconnect_backoff() { printf '%s' 'not-a-number'; }
+    rc_reconnect_backoff_for 1 >/dev/null 2>&1 || rc=$?
+    eval "$saved"
+
+    if [ "$rc" -ne 0 ]; then
+        _ok "an uncomputable backoff is reported instead of returning empty"
+    else
+        _bad "an uncomputable backoff is reported instead of returning empty (rc=${rc})"
+    fi
+
+    # The sequence must fail closed before any connect when the delay cannot be
+    # computed: the old code carried on with delay="" and connected anyway.
+    _reset
+    export ADGUARD_AUTO_RECONNECT=true
+    saved=$(declare -f rc_reconnect_backoff)
+    rc_reconnect_backoff() { printf '%s' 'not-a-number'; }
+    rc=0
+    _rc_reconnect_sequence TUN JP >/dev/null 2>&1 || rc=$?
+    eval "$saved"
+    if [ "$rc" -ne 0 ] && ! grep -q '^connect' "$STUB_LOG"; then
+        _ok "a failed backoff aborts the sequence before connect"
+    else
+        _bad "a failed backoff aborts the sequence before connect (rc=${rc})"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# The lock descriptor must not silence the shell's stderr
+# ---------------------------------------------------------------------------
+
+# `exec 9>>"$lock" 2>/dev/null` is an exec without a command, so its 2>/dev/null
+# stayed applied to the whole shell and every later recovery, integrity and
+# kill-switch ERROR log went to /dev/null.  fd 9 must survive, stderr must not.
+test_lock_fd_keeps_stderr_and_fd9() {
+    _reset
+    : >"$WORK/lock"
+    local out rc=0
+    out=$( (
+        _rc_open_lock_fd "$WORK/lock" || exit 1
+        printf 'fd9-payload\n' >&9 || exit 1
+        echo marker >&2
+        _rc_close_lock_fd
+        echo after-close >&2
+    ) 2>&1 ) || rc=$?
+
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -qx 'marker' \
+        && printf '%s\n' "$out" | grep -qx 'after-close'; then
+        _ok "the lock descriptor keeps stderr after open and close"
+    else
+        _bad "the lock descriptor keeps stderr after open and close (captured='${out}', rc=${rc})"
+    fi
+
+    if [ "$(cat "$WORK/lock" 2>/dev/null)" = "fd9-payload" ]; then
+        _ok "the scoped open still leaves descriptor 9 usable"
+    else
+        _bad "the scoped open still leaves descriptor 9 usable"
+    fi
+}
+
+test_lock_path_has_no_unscoped_exec_redirection() {
+    _reset
+    local file="$PROJECT_DIR/scripts/lib/reconnect.sh" code
+    # Comment lines may quote the old defect; only executable lines count.
+    code=$(grep -vE '^[[:space:]]*#' "$file")
+    if printf '%s\n' "$code" | grep -qE 'exec 9>>[^;]* 2>/dev/null|exec 9>&- 2>/dev/null'; then
+        _bad "the lock path does not use an unscoped exec redirection"
+    else
+        _ok "the lock path does not use an unscoped exec redirection"
+    fi
+}
+
+test_acquire_keeps_stderr() {
+    _require_flock "an acquired lock keeps stderr for later ERROR logs" || return 0
+    _reset
+    if ! rc_reconnect_acquire; then
+        _bad "an acquired lock keeps stderr for later ERROR logs (acquire failed)"
+        return
+    fi
+    local out=""
+    out=$( _rc_log ERROR "still visible" 2>&1 )
+    rc_reconnect_release
+    if [ -n "$(printf '%s' "$out" | tr -d '[:space:]')" ] \
+        && printf '%s' "$out" | grep -q 'still visible'; then
+        _ok "an acquired lock keeps stderr for later ERROR logs"
+    else
+        _bad "an acquired lock keeps stderr for later ERROR logs (captured='${out}')"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+
+_HARNESS_COMPLETE=0
+
+# test_summary is the EXIT trap.  A trap that only runs its last command does
+# not publish that command's status, so the script must exit explicitly: a
+# harness that printed failures and then exited 0 made run_tests.sh report a
+# green gate.  A run that stops before the last case is a harness failure too.
 test_summary() {
+    local status=0
     rc_reconnect_release >/dev/null 2>&1 || true
     rm -rf "$WORK"
     echo ""
-    echo "reconnect: ${PASS} passed, ${FAIL} failed"
-    [ "$FAIL" -eq 0 ]
+    echo "reconnect: ${PASS} passed, ${FAIL} failed, ${SKIP} skipped"
+    if [ "$_HARNESS_COMPLETE" -ne 1 ]; then
+        echo "reconnect: harness stopped before the final case" >&2
+        status=1
+    fi
+    if [ "$FAIL" -ne 0 ]; then
+        status=1
+    fi
+    exit "$status"
 }
 
 trap test_summary EXIT
@@ -663,3 +852,12 @@ test_after_callback_not_called_without_connection
 test_run_bounds_hung_connect
 test_run_bounds_status_check
 test_backoff_cannot_exceed_sequence_budget
+test_backoff_accepts_leading_zero_notation
+test_max_attempts_accepts_leading_zero_notation
+test_cli_run_accepts_leading_zero_deadline
+test_backoff_arithmetic_failure_is_propagated
+test_lock_fd_keeps_stderr_and_fd9
+test_lock_path_has_no_unscoped_exec_redirection
+test_acquire_keeps_stderr
+
+_HARNESS_COMPLETE=1

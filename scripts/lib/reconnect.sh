@@ -53,6 +53,44 @@ _rc_log() {
     fi
 }
 
+# _rc_normalize_decimal <value> — canonical base-10 text for a non-negative
+# integer, non-zero when the value is not one.
+#
+# Config validation accepts a leading zero (ADGUARD_RECONNECT_BACKOFF_SECONDS=08
+# passes ^[0-9]+$), but bash reads that form as an invalid octal literal inside
+# $(( ... )), so `delay=$(( base * (1 << (attempt-1)) ))` failed with "value too
+# great for base" and the caller carried on with an empty delay.  The digits are
+# therefore re-read as base 10 at the point of use, instead of trusting the
+# schema, and never as an arithmetic operand of their own.
+_rc_normalize_decimal() {
+    local v="${1:-}"
+    case "$v" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    while :; do
+        case "$v" in
+            0?*) v="${v#0}" ;;
+            *) break ;;
+        esac
+    done
+    # Anything this long only ever clamps to a cap, and comparing it would
+    # overflow; the cap is applied by the caller.
+    [ "${#v}" -le 6 ] || return 1
+    printf '%s' "$v"
+}
+
+# _rc_decimal_clamped <raw> <fallback> <min> <max> — normalise then clamp a
+# decimal setting.  Always succeeds so a bad environment cannot abort the
+# caller under `set -e`.
+_rc_decimal_clamped() {
+    local raw="${1:-}" fallback="${2:-0}" min="${3:-0}" max="${4:-0}" v
+    v=$(_rc_normalize_decimal "$raw") || v="$fallback"
+    [ "${#v}" -le "${#max}" ] || v="$max"
+    [ "$v" -ge "$min" ] || v="$min"
+    [ "$v" -le "$max" ] || v="$max"
+    printf '%s' "$v"
+}
+
 # rc_reconnect_enabled — true only when explicitly on.
 rc_reconnect_enabled() {
     [ "${ADGUARD_AUTO_RECONNECT:-false}" = "true" ]
@@ -60,19 +98,11 @@ rc_reconnect_enabled() {
 
 # rc_reconnect_max_attempts / rc_reconnect_backoff — bounded config reads.
 rc_reconnect_max_attempts() {
-    local v="${ADGUARD_RECONNECT_MAX_ATTEMPTS:-3}"
-    case "$v" in ''|*[!0-9]*) v=3 ;; esac
-    [ "$v" -ge 1 ] || v=1
-    [ "$v" -le 10 ] || v=10
-    printf '%s' "$v"
+    _rc_decimal_clamped "${ADGUARD_RECONNECT_MAX_ATTEMPTS:-3}" 3 1 10
 }
 
 rc_reconnect_backoff() {
-    local v="${ADGUARD_RECONNECT_BACKOFF_SECONDS:-5}"
-    case "$v" in ''|*[!0-9]*) v=5 ;; esac
-    [ "$v" -ge 1 ] || v=1
-    [ "$v" -le 60 ] || v=60
-    printf '%s' "$v"
+    _rc_decimal_clamped "${ADGUARD_RECONNECT_BACKOFF_SECONDS:-5}" 5 1 60
 }
 
 # rc_reconnect_classify <failure> — print the failure class.
@@ -93,12 +123,23 @@ rc_reconnect_should_retry() {
     return 0
 }
 
-# rc_reconnect_backoff_for <attempt> — exponential, capped.
+# rc_reconnect_backoff_for <attempt> — exponential, capped.  Non-zero when the
+# delay cannot be computed: a caller must fail closed instead of sleeping for an
+# empty value.
 rc_reconnect_backoff_for() {
     local attempt="${1:-1}" base delay
-    base=$(rc_reconnect_backoff)
+    base=$(rc_reconnect_backoff) || return 1
+    case "$base" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    attempt=$(_rc_normalize_decimal "$attempt") || attempt=1
     [ "$attempt" -ge 1 ] || attempt=1
-    delay=$(( base * (1 << (attempt - 1)) ))
+    # 1 << 31 already exceeds any supported cap; a larger shift would overflow.
+    [ "$attempt" -le 31 ] || attempt=31
+    delay=$(( base * (1 << (attempt - 1)) )) || return 1
+    case "$delay" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
     [ "$delay" -le "$RC_BACKOFF_CAP" ] || delay="$RC_BACKOFF_CAP"
     printf '%s' "$delay"
 }
@@ -114,6 +155,7 @@ rc_cli_run() {
     case "$seconds" in
         ''|*[!0-9]*) return 2 ;;
     esac
+    seconds=$(_rc_normalize_decimal "$seconds") || return 2
     [ "$seconds" -ge 1 ] || return 2
     command -v adguardvpn-cli >/dev/null 2>&1 || return 127
 
@@ -188,6 +230,21 @@ rc_reconnect_lock_stale() {
     return 1
 }
 
+# _rc_open_lock_fd <path> / _rc_close_lock_fd — descriptor 9 only.
+#
+# `exec` without a command applies its redirections to the current shell for the
+# rest of its life, so the old `exec 9>>"$lock" 2>/dev/null` also sent every
+# later recovery, integrity and kill-switch ERROR log to /dev/null.  The braces
+# scope 2>/dev/null to the group; fd 9 still outlives them, which is what the
+# kernel flock needs.
+_rc_open_lock_fd() {
+    { exec 9>>"$1"; } 2>/dev/null
+}
+
+_rc_close_lock_fd() {
+    { exec 9>&-; } 2>/dev/null || true
+}
+
 # rc_reconnect_acquire — single-owner kernel flock.  Non-zero when another
 # owner holds it or when flock is unavailable; the caller must fail closed
 # instead of racing.  No portable mkdir fallback is retained: it cannot publish
@@ -218,13 +275,13 @@ rc_reconnect_acquire() {
         (umask 077; : >>"$lock") 2>/dev/null || return 1
     fi
 
-    exec 9>>"$lock" 2>/dev/null || return 1
+    _rc_open_lock_fd "$lock" || return 1
     if command flock -n 9 2>/dev/null; then
         RC_RECONNECT_FD=9
         RC_RECONNECT_KIND="flock"
         return 0
     fi
-    exec 9>&- 2>/dev/null || true
+    _rc_close_lock_fd
     return 1
 }
 
@@ -234,7 +291,7 @@ rc_reconnect_acquire() {
 rc_reconnect_release() {
     if [ "${RC_RECONNECT_KIND:-}" = "flock" ]; then
         command flock -u "${RC_RECONNECT_FD:-9}" 2>/dev/null || true
-        exec 9>&- 2>/dev/null || true
+        _rc_close_lock_fd
     fi
     RC_RECONNECT_FD=""
     RC_RECONNECT_KIND=""
@@ -275,7 +332,14 @@ _rc_reconnect_sequence() {
         remaining=$((RC_SEQUENCE_LIMIT - (SECONDS - start)))
         [ "$remaining" -gt "$RC_KILL_AFTER" ] || break
 
-        delay=$(rc_reconnect_backoff_for "$attempt")
+        delay=$(rc_reconnect_backoff_for "$attempt") || {
+            _rc_log ERROR "could not compute the reconnect backoff for attempt ${attempt} — failing closed"
+            return 1
+        }
+        [ -n "$delay" ] || {
+            _rc_log ERROR "empty reconnect backoff for attempt ${attempt} — failing closed"
+            return 1
+        }
         # Never start a backoff that cannot finish inside the sequence budget.
         if [ "$delay" -ge "$remaining" ]; then
             _rc_log WARN "reconnect budget exhausted before attempt ${attempt}"

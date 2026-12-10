@@ -23,6 +23,9 @@ fi
 # error_handling.sh should be early since it provides die/try/retry.
 # config.sh must come before killswitch_detector.sh because the
 # detector snapshots config values at source time.
+# dns_address.sh must come before firewall_dns.sh, which uses its canonical
+# upstream address parser (scripts/firewall-dns-query.sh loads it directly
+# because that worker never loads this loader).
 # persistent_identity.sh is sourced unconditionally when present so its
 # functions are always available to PID1, but the apply logic is opt-in via
 # ADGUARD_PERSISTENT_IDENTITY.
@@ -43,6 +46,7 @@ for _module in \
     firewall_mode.sh \
     firewall_lifecycle.sh \
     reconnect.sh \
+    dns_address.sh \
     firewall_dns.sh \
     firewall_runtime.sh \
 ; do

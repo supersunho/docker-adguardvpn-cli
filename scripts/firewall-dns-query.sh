@@ -8,6 +8,11 @@
 # stdout.  The wire format is binary; the payload always lives in files and is
 # never held in a Bash variable (dd/head/od/file operations only).
 #
+# The worker is standalone apart from scripts/lib/dns_address.sh: the canonical
+# upstream address parser (and the Docker embedded-resolver guard) is shared
+# with firewall_dns.sh so the configuration path and the query path can never
+# disagree about which address an upstream names.
+#
 # Transports:
 #   TUN   -- the configured resolver is contacted over UDP and, on timeout or
 #            a truncated reply, over TCP.  A non-loopback resolver must route
@@ -29,12 +34,7 @@
 # Credentials come from the existing ADGUARD_SOCKS5_USERNAME/PASSWORD env
 # names; they are never placed in argv or logs.
 
-set -uo pipefail
-
-FW_DNS_QUERY_TIMEOUT="${FW_DNS_QUERY_TIMEOUT:-3}"
-FW_DNS_DEADLINE="${FW_DNS_DEADLINE:-6}"
-FW_DNS_UPSTREAM_PORT="${FW_DNS_UPSTREAM_PORT:-53}"
-FW_DNS_SOCKS_RESOLVER_PORT="${FW_DNS_SOCKS_RESOLVER_PORT:-53}"
+set -euo pipefail
 
 _fw_dns_qlog() {
     printf '[firewall_dns_query] %s\n' "$*" >&2
@@ -45,6 +45,55 @@ _fw_dns_dbg() {
     [ "${FW_DNS_DEBUG:-0}" = "1" ] || return 0
     printf '[firewall_dns_query][debug] %s\n' "$*" >&2
 }
+
+# Canonical upstream address parsing is shared with the firewall DNS lifecycle
+# module (scripts/lib/firewall_dns.sh) so the configuration path and the query
+# path can never disagree about which address an upstream names.  scripts/utils.sh
+# registers that module for the loader path; this worker is standalone (socat
+# execs it directly and it never loads scripts/utils.sh), so it loads the module
+# itself instead of relying on that load order.
+_fw_dns_addr_dir="${0%/*}"
+[ "$_fw_dns_addr_dir" != "$0" ] || _fw_dns_addr_dir="."
+# shellcheck source=lib/dns_address.sh
+source "${_fw_dns_addr_dir}/lib/dns_address.sh" || {
+    _fw_dns_qlog ERROR "cannot load the shared DNS address module"
+    exit 1
+}
+unset _fw_dns_addr_dir
+
+# _fw_dns_decimal <value> <fallback> — normalise a non-negative decimal knob.
+# Config validation accepts a leading zero ("08"), but bash reads that form as
+# an invalid octal literal inside $(( ... )) and aborts the worker.  The knob
+# is re-read as base 10 here, at the point of use, instead of trusting the
+# schema.  Anything that is not a short run of digits falls back to the default.
+_fw_dns_decimal() {
+    local v="${1:-}" fallback="${2:-}"
+    case "$v" in
+        ''|*[!0-9]*) printf '%s' "$fallback"; return 0 ;;
+    esac
+    while :; do
+        case "$v" in
+            0?*) v="${v#0}" ;;
+            *) break ;;
+        esac
+    done
+    [ "${#v}" -le 6 ] || v="$fallback"
+    printf '%s' "$v"
+}
+
+FW_DNS_QUERY_TIMEOUT=$(_fw_dns_decimal "${FW_DNS_QUERY_TIMEOUT:-3}" 3)
+FW_DNS_DEADLINE=$(_fw_dns_decimal "${FW_DNS_DEADLINE:-6}" 6)
+FW_DNS_UPSTREAM_PORT=$(_fw_dns_decimal "${FW_DNS_UPSTREAM_PORT:-53}" 53)
+FW_DNS_SOCKS_RESOLVER_PORT=$(_fw_dns_decimal "${FW_DNS_SOCKS_RESOLVER_PORT:-53}" 53)
+
+[ "$FW_DNS_QUERY_TIMEOUT" -ge 1 ] || FW_DNS_QUERY_TIMEOUT=1
+[ "$FW_DNS_DEADLINE" -ge 1 ] || FW_DNS_DEADLINE=1
+
+# Whole-request wall clock.  The watchdog below enforces it; this clock lets the
+# transports split what is left between the resolvers that are still untried
+# instead of letting one stalled resolver consume all of it.
+_FW_DNS_STARTED=${SECONDS:-0}
+_FW_DNS_LIMIT="$FW_DNS_DEADLINE"
 
 _fw_dns_timeout_bin() {
     if command -v timeout >/dev/null 2>&1; then
@@ -72,7 +121,82 @@ _TMP=$(mktemp -d "${TMPDIR:-/tmp}/adguardvpn-dns-query.XXXXXX") || {
     _fw_dns_qlog ERROR "cannot create private query workspace"
     exit 1
 }
-trap 'rm -rf "$_TMP"' EXIT
+
+# Every resolver attempt runs in its own process group so that cancellation can
+# reach the whole attempt (the step process plus the connect/dd it started) and
+# not just its leader.  Job control is enabled only around that spawn (see
+# _fw_dns_attempt_run): a global `set -m` would also put every foreground child
+# of this worker -- the request read above all -- in its own group, where the
+# watchdog's group signal could no longer reach it.
+_FW_DNS_ATTEMPT_PID=""
+_FW_DNS_WATCHER_PID=""
+# 1 from just before a spawn until both spawned pids are recorded, so the
+# cleanup trap can sweep the process tree across the registration window.
+_FW_DNS_ATTEMPT_OPEN=0
+
+# _fw_dns_descendant_groups — every process group used by a descendant of this
+# worker, except the worker's own.  A cancellation that lands between a spawn
+# and the moment its pid can be recorded leaves a group this process cannot
+# name; this is how the cleanup trap still finds and reaps it.  One ps call, and
+# only on that boundary -- the normal path never pays for it.
+# shellcheck disable=SC2329 # called from the cleanup trap
+_fw_dns_descendant_groups() {
+    ps -A -o pid=,ppid=,pgid= 2>/dev/null | awk -v me="$$" '
+        { n++; pid[n] = $1; parent[$1] = $2; group[$1] = $3 }
+        END {
+            self = group[me]
+            for (i = 1; i <= n; i++) {
+                p = pid[i]
+                q = p
+                for (d = 0; d < 32 && q != 0; d++) {
+                    if (q == me) {
+                        if (group[p] != "" && group[p] != self) print group[p]
+                        break
+                    }
+                    q = parent[q]
+                }
+            }
+        }' | sort -u
+}
+
+# Invoked from the EXIT/INT/TERM/HUP traps below; shellcheck cannot see that.
+# Re-entrant and idempotent: a second signal must not interrupt the reaping, and
+# the pids are only forgotten once their groups are gone and reaped.
+# shellcheck disable=SC2329
+_fw_dns_cleanup() {
+    trap '' INT TERM HUP
+    local g
+
+    if [ -n "$_FW_DNS_ATTEMPT_PID" ]; then
+        kill -KILL -- "-$_FW_DNS_ATTEMPT_PID" 2>/dev/null || true
+    fi
+    if [ -n "$_FW_DNS_WATCHER_PID" ]; then
+        kill -KILL -- "-$_FW_DNS_WATCHER_PID" 2>/dev/null || true
+    fi
+    # Spawn/registration boundary: the pid of a child that was just forked may
+    # not be recorded yet, so reap by inspecting the tree instead of trusting the
+    # variables.
+    if [ "$_FW_DNS_ATTEMPT_OPEN" = "1" ]; then
+        for g in $(_fw_dns_descendant_groups); do
+            kill -KILL -- "-$g" 2>/dev/null || true
+        done
+    fi
+
+    if [ -n "$_FW_DNS_ATTEMPT_PID" ]; then
+        wait "$_FW_DNS_ATTEMPT_PID" 2>/dev/null || true
+    fi
+    if [ -n "$_FW_DNS_WATCHER_PID" ]; then
+        wait "$_FW_DNS_WATCHER_PID" 2>/dev/null || true
+    fi
+    _FW_DNS_ATTEMPT_PID=""
+    _FW_DNS_WATCHER_PID=""
+    _FW_DNS_ATTEMPT_OPEN=0
+    rm -rf "$_TMP"
+}
+
+trap _fw_dns_cleanup EXIT
+# A watchdog signal must still clean up the attempt group before exiting.
+trap 'exit 1' INT TERM HUP
 
 QUERY="$_TMP/query.bin"
 REPLY="$_TMP/reply.bin"
@@ -84,46 +208,57 @@ HDR="$_TMP/hdr.bin"
 # ---------------------------------------------------------------------------
 
 _fw_dns_u8() {
-    od -An -tu1 -j "$2" -N1 "$1" 2>/dev/null | tr -d ' \n'
+    od -An -tu1 -j "$2" -N1 "$1" 2>/dev/null | tr -d ' \n' || true
 }
 
 _fw_dns_u16() {
     local raw
-    raw=$(od -An -tu1 -j "$2" -N2 "$1" 2>/dev/null)
+    raw=$(od -An -tu1 -j "$2" -N2 "$1" 2>/dev/null || true)
     _fw_dns_dbg "u16 raw=[$raw]"
-    printf '%s' "$raw" | awk '{printf "%d", $1 * 256 + $2}'
+    printf '%s' "$raw" | awk '{printf "%d", $1 * 256 + $2}' || true
 }
 
 _fw_dns_size() {
-    wc -c <"$1" 2>/dev/null | tr -d ' \n'
+    wc -c <"$1" 2>/dev/null | tr -d ' \n' || true
+}
+
+# _fw_dns_hex <file> <offset> <length> — hex dump of a byte range, so a section
+# can be compared without putting payload bytes in a shell variable.
+_fw_dns_hex() {
+    od -An -v -tx1 -j "$2" -N "$3" "$1" 2>/dev/null | tr -d ' \n' || true
 }
 
 # _fw_dns_read_fd9 <bytes> <file> — read exactly N bytes from the SOCKS/TCP
 # stream without over-reading.  dd with bs=N performs a single read of at most
 # N bytes; the loop absorbs short reads.  head -c must not be used here: it may
 # consume more than requested on a socket and corrupt the next framing field.
+# A read that adds no bytes (EOF, or a peer that stops sending) ends the
+# attempt immediately: the old "got > 0" test looped forever after a partial
+# message, and only the watchdog could stop it.
 _fw_dns_read_fd9() {
-    local want="$1" out="$2" got=0 remain
+    local want="$1" out="$2" got=0 prev=0 remain
     : >"$out"
     while [ "$got" -lt "$want" ]; do
         remain=$((want - got))
+        prev=$got
         dd bs="$remain" count=1 <&9 >>"$out" 2>/dev/null || return 1
         got=$(_fw_dns_size "$out")
         _fw_dns_dbg "fd9 read want=$want got=$got"
-        [ "$got" -gt 0 ] || return 1
+        [ "$got" -gt "$prev" ] || return 1
     done
     [ "$got" -eq "$want" ]
 }
 
 # _fw_dns_read_stdin <bytes> <file> — same, for the client stream.
 _fw_dns_read_stdin() {
-    local want="$1" out="$2" got=0 remain
+    local want="$1" out="$2" got=0 prev=0 remain
     : >"$out"
     while [ "$got" -lt "$want" ]; do
         remain=$((want - got))
+        prev=$got
         dd bs="$remain" count=1 <&0 >>"$out" 2>/dev/null || return 1
         got=$(_fw_dns_size "$out")
-        [ "$got" -gt 0 ] || return 1
+        [ "$got" -gt "$prev" ] || return 1
     done
     [ "$got" -eq "$want" ]
 }
@@ -245,6 +380,132 @@ _fw_dns_valid_target() {
 }
 
 # ---------------------------------------------------------------------------
+# Reply validation
+# ---------------------------------------------------------------------------
+
+# _fw_dns_name_end <file> <offset> <allow_pointer> — offset just past a wire
+# format name.  Compression pointers are accepted only where they are legal
+# (resource record names) and are not followed: the caller needs the next
+# offset, not the expanded name.
+_fw_dns_name_end() {
+    local file="$1" off="$2" allow_ptr="${3:-0}" size len total=0
+    size=$(_fw_dns_size "$file")
+    [ -n "$size" ] || return 1
+    while :; do
+        [ "$off" -lt "$size" ] || return 1
+        len=$(_fw_dns_u8 "$file" "$off")
+        [ -n "$len" ] || return 1
+        # 192 == 0xC0: a case pattern is a glob, so the mask is compared as a
+        # decimal value here, never as a hex literal.
+        case $((len & 0xC0)) in
+            192)
+                [ "$allow_ptr" = "1" ] || return 1
+                [ $((off + 2)) -le "$size" ] || return 1
+                printf '%s' "$((off + 2))"
+                return 0
+                ;;
+            0) ;;
+            *) return 1 ;;
+        esac
+        if [ "$len" -eq 0 ]; then
+            printf '%s' "$((off + 1))"
+            return 0
+        fi
+        [ "$len" -le 63 ] || return 1
+        total=$((total + len + 1))
+        [ "$total" -le 255 ] || return 1
+        off=$((off + 1 + len))
+        [ "$off" -le "$size" ] || return 1
+    done
+}
+
+# _fw_dns_question_end <file> <offset> — offset past one question section entry.
+_fw_dns_question_end() {
+    local file="$1" off="$2" end size
+    end=$(_fw_dns_name_end "$file" "$off" 0) || return 1
+    off=$((end + 4))
+    size=$(_fw_dns_size "$file")
+    [ -n "$size" ] || return 1
+    [ "$off" -le "$size" ] || return 1
+    printf '%s' "$off"
+}
+
+# _fw_dns_rr_end <file> <offset> — offset past one resource record.
+_fw_dns_rr_end() {
+    local file="$1" off="$2" end rdlen size
+    size=$(_fw_dns_size "$file")
+    [ -n "$size" ] || return 1
+    end=$(_fw_dns_name_end "$file" "$off" 1) || return 1
+    off=$((end + 10))
+    [ "$off" -le "$size" ] || return 1
+    rdlen=$(_fw_dns_u16 "$file" "$((off - 2))")
+    [ -n "$rdlen" ] || return 1
+    off=$((off + rdlen))
+    [ "$off" -le "$size" ] || return 1
+    printf '%s' "$off"
+}
+
+# _fw_dns_reply_valid <query> <reply> — true only for a well formed answer to
+# this exact query: same transaction ID, QR=1, same opcode, the question
+# section echoed byte for byte, and every announced record inside the message.
+# Without this a wrong-ID, wrong-question or QR=0 datagram was forwarded to the
+# client as long as its framing happened to fit.
+_fw_dns_reply_valid() {
+    local query="$1" reply="$2"
+    local qsize rsize qflags rflags qd i off qend rend count rr=0
+
+    qsize=$(_fw_dns_size "$query")
+    rsize=$(_fw_dns_size "$reply")
+    [ -n "$qsize" ] && [ -n "$rsize" ] || return 1
+    [ "$qsize" -ge 12 ] && [ "$rsize" -ge 12 ] || return 1
+
+    [ "$(_fw_dns_u16 "$query" 0)" = "$(_fw_dns_u16 "$reply" 0)" ] || return 1
+
+    rflags=$(_fw_dns_u16 "$reply" 2)
+    [ -n "$rflags" ] || return 1
+    [ $((rflags & 0x8000)) -ne 0 ] || return 1
+    qflags=$(_fw_dns_u16 "$query" 2)
+    [ -n "$qflags" ] || return 1
+    [ $(((rflags >> 11) & 0x0f)) -eq $(((qflags >> 11) & 0x0f)) ] || return 1
+
+    qd=$(_fw_dns_u16 "$query" 4)
+    [ -n "$qd" ] || return 1
+    [ "$qd" -ge 1 ] || return 1
+    [ "$(_fw_dns_u16 "$reply" 4)" = "$qd" ] || return 1
+
+    off=12
+    for ((i = 0; i < qd; i++)); do
+        off=$(_fw_dns_question_end "$query" "$off") || return 1
+    done
+    qend="$off"
+    off=12
+    for ((i = 0; i < qd; i++)); do
+        off=$(_fw_dns_question_end "$reply" "$off") || return 1
+    done
+    rend="$off"
+    [ "$qend" = "$rend" ] || return 1
+    [ "$(_fw_dns_hex "$query" 12 "$((qend - 12))")" = "$(_fw_dns_hex "$reply" 12 "$((qend - 12))")" ] || return 1
+
+    # A hostile or broken peer must not make the worker walk a huge section
+    # table: the record count is bounded before any of it is parsed.
+    for i in 6 8 10; do
+        count=$(_fw_dns_u16 "$reply" "$i")
+        [ -n "$count" ] || return 1
+        rr=$((rr + count))
+    done
+    [ "$rr" -le 256 ] || return 1
+    off="$qend"
+    for ((i = 0; i < rr; i++)); do
+        off=$(_fw_dns_rr_end "$reply" "$off") || return 1
+    done
+    # A well formed message ends exactly after its last record: trailing bytes
+    # mean the framing and the declared sections disagree, so the reply would
+    # not be the answer it claims to be.
+    [ "$off" -eq "$rsize" ] || return 1
+    return 0
+}
+
+# ---------------------------------------------------------------------------
 # Request / reply framing
 # ---------------------------------------------------------------------------
 
@@ -289,6 +550,44 @@ _fw_dns_tc_set() {
 }
 
 # ---------------------------------------------------------------------------
+# Per-resolver budget
+# ---------------------------------------------------------------------------
+
+# _fw_dns_deadline_left — whole seconds left of the current limit, non-zero
+# status when the limit is spent.  A transport only fails as a whole when this
+# returns non-zero: an individual resolver that stalls must not consume the
+# budget of the resolvers that are still untried.
+_fw_dns_deadline_left() {
+    local left=$((_FW_DNS_LIMIT - (SECONDS - _FW_DNS_STARTED)))
+    [ "$left" -ge 1 ] || return 1
+    printf '%s' "$left"
+}
+
+# _fw_dns_upstream_count — number of configured upstream entries.
+_fw_dns_upstream_count() {
+    local up count=0
+    for up in $UPSTREAMS; do
+        [ -n "$up" ] || continue
+        count=$((count + 1))
+    done
+    printf '%s' "$count"
+}
+
+# _fw_dns_attempt_budget <resolvers_left> — seconds one resolver attempt may
+# spend.  What is left of the whole-request deadline is split evenly across the
+# resolvers that have not been tried yet, so a stalled first resolver cannot
+# make the worker miss a healthy second one.
+_fw_dns_attempt_budget() {
+    local left="${1:-1}" remaining
+    remaining=$(_fw_dns_deadline_left) || return 1
+    [ "$left" -ge 1 ] || left=1
+    remaining=$((remaining / left))
+    [ "$remaining" -ge 1 ] || remaining=1
+    _fw_dns_dbg "attempt budget ${remaining}s for ${left} resolver(s) left"
+    printf '%s' "$remaining"
+}
+
+# ---------------------------------------------------------------------------
 # TUN transport (UDP first, TCP on timeout or truncation)
 # ---------------------------------------------------------------------------
 
@@ -321,13 +620,18 @@ _fw_dns_route_ok() {
 _fw_dns_udp_exchange() {
     local host="$1" reply="$2" tob="$3" to
     to=$(_fw_dns_timeout_bin) || return 1
+    : >"$reply" 2>/dev/null || true
+    # --foreground keeps the datagram child inside the attempt's process group
+    # instead of giving it a group of its own that the attempt-level kill could
+    # never reach; the child execs dd so the timeout signal lands on the reader
+    # itself and no grandchild is left holding the socket.
     # shellcheck disable=SC2016 # positional parameters expand in the child shell
-    "$to" --kill-after=1 "$tob" "${BASH:-/bin/bash}" -c '
+    "$to" --foreground --kill-after=1 "$tob" "${BASH:-/bin/bash}" -c '
         exec 9<>"/dev/udp/$1/$2" || exit 1
         cat "$3" >&9 || exit 1
-        dd bs=65535 count=1 <&9 of="$4" 2>/dev/null || exit 1
-        [ -s "$4" ]
-    ' _ "$host" "$FW_DNS_UPSTREAM_PORT" "$QUERY" "$reply"
+        exec dd bs=65535 count=1 <&9 of="$4" 2>/dev/null
+    ' _ "$host" "$FW_DNS_UPSTREAM_PORT" "$QUERY" "$reply" || return 1
+    [ -s "$reply" ]
 }
 
 _fw_dns_tcp_exchange() {
@@ -364,39 +668,154 @@ _fw_dns_tcp_exchange() {
 }
 
 _fw_dns_tun_query() {
-    local up kind reply="$REPLY"
+    local raw up reply="$REPLY" total=0 index=0 left budget
 
-    for up in $UPSTREAMS; do
-        [ -n "$up" ] || continue
-        if _fw_dns_is_ipv4 "$up"; then
-            kind=ipv4
-        elif _fw_dns_is_ipv6 "$up"; then
-            kind=ipv6
-        else
+    total=$(_fw_dns_upstream_count)
+
+    for raw in $UPSTREAMS; do
+        [ -n "$raw" ] || continue
+        index=$((index + 1))
+
+        if ! up=$(_fw_dns_normalize_target "$raw"); then
+            _fw_dns_qlog ERROR "resolver $raw uses an ambiguous IPv4 notation (leading zero); refusing it instead of guessing the address"
+            continue
+        fi
+        if ! _fw_dns_is_ipv4 "$up" && ! _fw_dns_is_ipv6 "$up"; then
             _fw_dns_qlog ERROR "resolver $up is a hostname; TUN upstreams must be IP addresses"
             continue
         fi
-        [ "$kind" = "ipv4" ] && [ "$up" = "127.0.0.11" ] && {
+        if _fw_dns_is_embedded_resolver "$up"; then
             _fw_dns_qlog ERROR "refusing the Docker embedded resolver as an upstream"
             continue
-        }
+        fi
         _fw_dns_valid_target "$up" || {
             _fw_dns_qlog ERROR "resolver $up is not a valid unicast address"
             continue
         }
         _fw_dns_route_ok "$up" || continue
 
-        if _fw_dns_udp_exchange "$up" "$reply" "$FW_DNS_QUERY_TIMEOUT"; then
-            if ! _fw_dns_tc_set "$reply"; then
-                return 0
-            fi
-            _fw_dns_qlog INFO "upstream $up truncated the reply; retrying over TCP"
+        left=$((total - index + 1))
+        [ "$left" -ge 1 ] || left=1
+        if ! budget=$(_fw_dns_attempt_budget "$left"); then
+            _fw_dns_qlog ERROR "the whole-request deadline (${FW_DNS_DEADLINE}s) is exhausted before resolver $up"
+            return 1
         fi
-        if _fw_dns_tcp_exchange "$up" "$reply" "$FW_DNS_UPSTREAM_PORT"; then
-            return 0
-        fi
+        _fw_dns_dbg "resolver $up gets a ${budget}s attempt budget (${left} resolver(s) left)"
+        _fw_dns_tun_attempt "$up" "$reply" "$budget" && return 0
     done
     return 1
+}
+
+# _fw_dns_attempt_run <budget> <command...> — one resolver attempt, bounded and
+# owned by this process.
+#
+# The attempt used to be wrapped in its own timeout(1), which put it in a
+# separate process group: when the whole-request watchdog fired first it could
+# only signal this process, and the attempt (plus any connect/dd left inside it)
+# kept running until its own deadline.  The group is created here instead, by
+# briefly enabling job control around the two spawns, so the group exists only
+# for the attempt and every foreground child of this worker stays in the
+# worker's own group where the watchdog can still signal it.
+_fw_dns_attempt_run() {
+    local budget="$1" pid watcher rc=0
+    shift
+
+    # Mark the spawn/registration window before it opens, so a signal that lands
+    # inside it is handled by the tree sweep rather than by an unset variable.
+    _FW_DNS_ATTEMPT_OPEN=1
+    set -m
+    "$@" &
+    # The registration is the very next command after the fork; the window that
+    # remains is covered by the tree sweep in _fw_dns_cleanup.
+    _FW_DNS_ATTEMPT_PID=$!
+    pid=$_FW_DNS_ATTEMPT_PID
+    # The watcher only sleeps; it is killed and reaped with the attempt.
+    (
+        sleep "$budget" &
+        wait "$!" 2>/dev/null || true
+        if kill -0 "$pid" 2>/dev/null; then
+            kill -TERM -- "-$pid" 2>/dev/null || true
+            sleep 0.5 &
+            wait "$!" 2>/dev/null || true
+            kill -KILL -- "-$pid" 2>/dev/null || true
+        fi
+    ) &
+    _FW_DNS_WATCHER_PID=$!
+    watcher=$_FW_DNS_WATCHER_PID
+    set +m
+    _FW_DNS_ATTEMPT_OPEN=0
+
+    wait "$pid" 2>/dev/null || rc=$?
+    # Reap before forgetting: clearing these first would leave a window in which
+    # a re-entrant cleanup has no group to kill.
+    kill -KILL -- "-$watcher" 2>/dev/null || true
+    wait "$watcher" 2>/dev/null || true
+    if [ "$rc" -ne 0 ]; then
+        # A failed attempt is reaped as a unit: anything it left behind is in
+        # its group and dies here.
+        kill -KILL -- "-$pid" 2>/dev/null || true
+    fi
+    _FW_DNS_ATTEMPT_PID=""
+    _FW_DNS_WATCHER_PID=""
+    return "$rc"
+}
+
+# _fw_dns_tun_attempt <upstream> <reply> <budget> — run one TUN resolver attempt
+# under its own budget.
+_fw_dns_tun_attempt() {
+    local up="$1" reply="$2" budget="$3"
+    : >"$reply" 2>/dev/null || true
+    _fw_dns_attempt_run "$budget" \
+        env FW_DNS_STEP=tun \
+            FW_DNS_STEP_UPSTREAM="$up" \
+            FW_DNS_STEP_QUERY="$QUERY" \
+            FW_DNS_STEP_REPLY="$reply" \
+            FW_DNS_STEP_BUDGET="$budget" \
+            "${BASH:-/bin/bash}" "$0"
+}
+
+# _fw_dns_step_tun <upstream> <reply> — child side of one TUN attempt: UDP
+# first, TCP on truncation, timeout or an answer that does not belong to this
+# query.  A transport only counts as successful once the answer has been
+# validated, so a short or mismatched datagram can no longer stop the TCP
+# fallback that the old code skipped.
+_fw_dns_step_tun() {
+    local up="$1" reply="$2" udp_to tcp_to
+
+    udp_to=$(_fw_dns_deadline_left) || {
+        _fw_dns_qlog ERROR "the attempt budget for $up is exhausted before contacting it"
+        return 1
+    }
+    [ "$udp_to" -le "$FW_DNS_QUERY_TIMEOUT" ] || udp_to="$FW_DNS_QUERY_TIMEOUT"
+    # When the attempt budget is no larger than one UDP timeout, spending it all
+    # on a silent resolver would leave nothing for the TCP retry that a silent
+    # or truncated UDP peer needs, so one second is kept for that retry.
+    if [ "$_FW_DNS_LIMIT" -le "$FW_DNS_QUERY_TIMEOUT" ] && [ "$udp_to" -ge 2 ]; then
+        udp_to=$((udp_to - 1))
+    fi
+
+    if _fw_dns_udp_exchange "$up" "$reply" "$udp_to"; then
+        if _fw_dns_tc_set "$reply"; then
+            _fw_dns_qlog INFO "upstream $up truncated the reply; retrying over TCP"
+        elif _fw_dns_reply_valid "$QUERY" "$reply"; then
+            return 0
+        else
+            _fw_dns_qlog WARN "upstream $up answered with a reply that does not match the query; retrying over TCP"
+        fi
+    fi
+
+    # The whole-request clock has one-second granularity, so it can read as
+    # exhausted while a fraction of the attempt budget is still there.  The
+    # attempt group is hard-bounded by the watcher that started it, so the TCP
+    # retry is always worth one attempt instead of being skipped on rounding.
+    tcp_to=$(_fw_dns_deadline_left) || tcp_to=1
+    _fw_dns_dbg "TCP retry for $up with ${tcp_to}s left in its budget"
+    _fw_dns_tcp_exchange "$up" "$reply" "$FW_DNS_UPSTREAM_PORT" || return 1
+    if ! _fw_dns_reply_valid "$QUERY" "$reply"; then
+        _fw_dns_qlog WARN "upstream $up answered over TCP with a reply that does not match the query"
+        return 1
+    fi
+    return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -451,7 +870,7 @@ _fw_dns_socks_exchange() {
     local proxy_port="${ADGUARD_SOCKS5_PORT:-1080}"
     local user="${ADGUARD_SOCKS5_USERNAME:-}"
     local pass="${ADGUARD_SOCKS5_PASSWORD:-}"
-    local method rep atyp skip qsize prefix rlen
+    local method rep atyp skip qsize prefix rlen hlen
 
     _fw_dns_is_loopback "$proxy_host" || {
         _fw_dns_qlog ERROR "SOCKS5 proxy $proxy_host is not loopback; refusing a non-local proxy"
@@ -510,7 +929,9 @@ _fw_dns_socks_exchange() {
         4) skip=18 ;;
         3)
             _fw_dns_read_fd9 1 "$LENFILE" || { exec 9<&-; return 1; }
-            skip=$(( $(_fw_dns_u8 "$LENFILE" 0) + 2 ))
+            hlen=$(_fw_dns_u8 "$LENFILE" 0)
+            [ -n "$hlen" ] || { exec 9<&-; return 1; }
+            skip=$((hlen + 2))
             ;;
         *) exec 9<&-; return 1 ;;
     esac
@@ -542,10 +963,18 @@ _fw_dns_socks_exchange() {
 }
 
 _fw_dns_socks_query() {
-    local up kind reply="$REPLY"
+    local raw up kind reply="$REPLY" total=0 index=0 left budget
 
-    for up in $UPSTREAMS; do
-        [ -n "$up" ] || continue
+    total=$(_fw_dns_upstream_count)
+
+    for raw in $UPSTREAMS; do
+        [ -n "$raw" ] || continue
+        index=$((index + 1))
+
+        if ! up=$(_fw_dns_normalize_target "$raw"); then
+            _fw_dns_qlog ERROR "resolver $raw uses an ambiguous IPv4 notation (leading zero); refusing it instead of guessing the address"
+            continue
+        fi
         if _fw_dns_is_ipv4 "$up"; then
             kind=ipv4
         elif _fw_dns_is_ipv6 "$up"; then
@@ -556,18 +985,56 @@ _fw_dns_socks_query() {
             _fw_dns_qlog ERROR "resolver $up is not a valid SOCKS5 target"
             continue
         fi
-        [ "$up" = "127.0.0.11" ] && {
+        if _fw_dns_is_embedded_resolver "$up"; then
             _fw_dns_qlog ERROR "refusing the Docker embedded resolver as an upstream"
             continue
-        }
-        _fw_dns_is_loopback "$up" && {
+        fi
+        if _fw_dns_is_loopback "$up"; then
             _fw_dns_qlog ERROR "refusing a loopback resolver through the SOCKS5 proxy"
             continue
-        }
+        fi
         _fw_dns_valid_target "$up" || continue
-        _fw_dns_socks_exchange "$up" "$kind" && return 0
+
+        left=$((total - index + 1))
+        [ "$left" -ge 1 ] || left=1
+        if ! budget=$(_fw_dns_attempt_budget "$left"); then
+            _fw_dns_qlog ERROR "the whole-request deadline (${FW_DNS_DEADLINE}s) is exhausted before resolver $up"
+            return 1
+        fi
+        _fw_dns_dbg "resolver $up gets a ${budget}s attempt budget (${left} resolver(s) left)"
+        _fw_dns_socks_attempt "$up" "$kind" "$reply" "$budget" && return 0
     done
     return 1
+}
+
+# _fw_dns_socks_attempt <upstream> <kind> <reply> <budget> — one SOCKS5 resolver
+# attempt under its own budget, for the same reason as the TUN attempt.
+_fw_dns_socks_attempt() {
+    local up="$1" kind="$2" reply="$3" budget="$4"
+    : >"$reply" 2>/dev/null || true
+    _fw_dns_attempt_run "$budget" \
+        env FW_DNS_STEP=socks \
+            FW_DNS_STEP_UPSTREAM="$up" \
+            FW_DNS_STEP_KIND="$kind" \
+            FW_DNS_STEP_QUERY="$QUERY" \
+            FW_DNS_STEP_REPLY="$reply" \
+            FW_DNS_STEP_BUDGET="$budget" \
+            "${BASH:-/bin/bash}" "$0"
+}
+
+# _fw_dns_step_socks <upstream> <kind> <reply> — child side of one SOCKS5
+# attempt.  The proxied answer is held to the same rule as the TUN one: it is
+# forwarded only when it answers this exact query.
+_fw_dns_step_socks() {
+    local up="$1" kind="$2" reply="$3"
+
+    REPLY="$reply"
+    _fw_dns_socks_exchange "$up" "$kind" || return 1
+    if ! _fw_dns_reply_valid "$QUERY" "$REPLY"; then
+        _fw_dns_qlog WARN "SOCKS5 resolver $up answered with a reply that does not match the query"
+        return 1
+    fi
+    return 0
 }
 
 _fw_dns_doh_query() {
@@ -598,8 +1065,48 @@ _fw_dns_doh_query() {
     esac
     [[ $address != *:* ]] || address="[$address]"
     status=$(curl "${options[@]}" --resolve "$host:443:$address" --url "$url") || return 1
-    [[ $status == '200 application/dns-message' || $status == '200 application/dns-message;'* ]]
+    [[ $status == '200 application/dns-message' || $status == '200 application/dns-message;'* ]] || return 1
+    # The body still has to answer this query; an HTTP 200 says nothing about
+    # the transaction ID, QR bit or question section inside it.
+    _fw_dns_reply_valid "$QUERY" "$REPLY"
 }
+
+# ---------------------------------------------------------------------------
+# Internal one-step mode
+# ---------------------------------------------------------------------------
+# The parent runs every resolver attempt in a child process under timeout(1) so
+# a stalled connect or read cannot consume another resolver's budget.  The child
+# is this same script with FW_DNS_STEP set: it inherits every helper, needs no
+# exported function definitions, and exits with the attempt's status.  The
+# watchdog re-exec above is skipped because FW_DNS_TIMEOUT_WRAPPED is exported.
+
+if [ -n "${FW_DNS_STEP:-}" ]; then
+    QUERY="${FW_DNS_STEP_QUERY:-}"
+    REPLY="${FW_DNS_STEP_REPLY:-}"
+    if [ -z "$QUERY" ] || [ -z "$REPLY" ] || [ ! -f "$QUERY" ]; then
+        _fw_dns_qlog ERROR "invalid internal DNS query step invocation"
+        exit 1
+    fi
+    LENFILE="$_TMP/step.len"
+    HDR="$_TMP/step.hdr"
+    # The attempt, not the whole request, is this process's limit.
+    _FW_DNS_STARTED=${SECONDS:-0}
+    _FW_DNS_LIMIT=$(_fw_dns_decimal "${FW_DNS_STEP_BUDGET:-$FW_DNS_DEADLINE}" "$FW_DNS_DEADLINE")
+
+    case "$FW_DNS_STEP" in
+        tun)
+            _fw_dns_step_tun "${FW_DNS_STEP_UPSTREAM:-}" "$REPLY" || exit 1
+            ;;
+        socks)
+            _fw_dns_step_socks "${FW_DNS_STEP_UPSTREAM:-}" "${FW_DNS_STEP_KIND:-}" "$REPLY" || exit 1
+            ;;
+        *)
+            _fw_dns_qlog ERROR "unknown internal DNS query step: $FW_DNS_STEP"
+            exit 1
+            ;;
+    esac
+    exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # Main

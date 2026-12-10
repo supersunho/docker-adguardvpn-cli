@@ -45,8 +45,10 @@ source "${PROJECT_DIR}/scripts/lib/firewall_dns.sh"
 
 PASS=0
 FAIL=0
+SKIP=0
 _ok() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 _bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
+_skip() { echo "  SKIP: $1"; SKIP=$((SKIP + 1)); }
 
 HANDLER="$PROJECT_DIR/scripts/firewall-dns-query.sh"
 # Some local bash builds in restricted sandboxes lack /dev/tcp while the
@@ -99,15 +101,26 @@ def ready(port):
     os.replace(tmp, port_file)
 
 
+# A DNS message header is exactly 12 bytes: ID(2), FLAGS(2) and the four
+# 16-bit section counts QDCOUNT/ANCOUNT/NSCOUNT/ARCOUNT.  Nothing may be
+# inserted between the flags and the question section: those bytes are parsed
+# as counts, so any filler there turns the question section into garbage and a
+# correct handler must reject the reply.
 DNS_ID = b"\x12\x34"
-DNS_FLAGS = b"\x81\x80"
-TC_FLAGS = b"\x82\x00"
-MARK = b"DNS\x00\xffMARKER"
-FULL = DNS_ID + DNS_FLAGS + MARK
+DNS_FLAGS = b"\x81\x80"  # QR=1, RD=1, RA=1, rcode=NOERROR
+TC_FLAGS = b"\x82\x00"  # QR=1, TC=1
+DNS_COUNTS_ONE_QUESTION = b"\x00\x01\x00\x00\x00\x00\x00\x00"
+
+
+def dns_header(flags):
+    return DNS_ID + flags + DNS_COUNTS_ONE_QUESTION
 
 
 def dns_reply(query):
-    return DNS_ID + DNS_FLAGS + MARK + query[12:]
+    # Valid answer to the fixture query: same transaction ID, QR=1, QDCOUNT=1,
+    # no answer/authority/additional records, and the question section echoed
+    # byte for byte (that is exactly what the handler validates).
+    return dns_header(DNS_FLAGS) + query[12:]
 
 
 def read_exact(conn, n):
@@ -152,7 +165,9 @@ def udp_tc_server():
     ready(port)
 
     data, addr = u.recvfrom(65535)
-    u.sendto(DNS_ID + TC_FLAGS + MARK, addr)
+    # Truncated reply: a real truncated answer still echoes the question.  The
+    # handler must retry over TCP on TC regardless of the rest of the message.
+    u.sendto(dns_header(TC_FLAGS) + data[12:], addr)
     u.close()
 
     conn, _ = t.accept()
@@ -165,7 +180,7 @@ def udp_tc_server():
     t.close()
 
 
-def tcp_server(family=socket.AF_INET, host="127.0.0.1"):
+def tcp_server(family=socket.AF_INET, host="127.0.0.1", corrupt_id=False):
     s = socket.socket(family, socket.SOCK_STREAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     s.bind((host, 0))
@@ -174,6 +189,10 @@ def tcp_server(family=socket.AF_INET, host="127.0.0.1"):
     conn, _ = s.accept()
     query = read_frame(conn)
     reply = dns_reply(query)
+    if corrupt_id:
+        # Same length, same question, wrong transaction ID: framing alone must
+        # not be enough to forward it to the client.
+        reply = bytes([reply[0] ^ 0xFF]) + reply[1:]
     with open(reply_file, "wb") as f:
         f.write(reply)
     write_frame(conn, reply)
@@ -257,6 +276,8 @@ elif mode == "udp-tc":
     udp_tc_server()
 elif mode == "tcp":
     tcp_server()
+elif mode == "tcp-badid":
+    tcp_server(corrupt_id=True)
 elif mode == "tcp6":
     tcp_server(socket.AF_INET6, "::1")
 elif mode in ("socks", "socks-auth"):
@@ -320,6 +341,84 @@ _run_handler() {
 }
 
 # ---------------------------------------------------------------------------
+# Platform probe: cross-process /dev/udp delivery
+# ---------------------------------------------------------------------------
+
+# The TUN transport sends a query by writing to a bash /dev/udp socket from a
+# child process (the handler opens descriptor 9, then `cat` writes the query).
+# On macOS that write succeeds but the datagram is never delivered, so the TUN
+# UDP cases cannot be verified there.  Probe the platform once with a python
+# listener and a plain bash writer — no part of the code under test is involved
+# — so the affected cases report an explicit SKIP with the observed reason
+# instead of an environment failure or a silent pass.
+_CROSS_PROCESS_UDP=""
+_CROSS_PROCESS_UDP_DETAIL=""
+
+_require_cross_process_udp() {
+    if [ -z "$_CROSS_PROCESS_UDP" ]; then
+        if _cross_process_udp_works; then
+            _CROSS_PROCESS_UDP="works"
+        else
+            _CROSS_PROCESS_UDP="drops"
+            : "${_CROSS_PROCESS_UDP_DETAIL:=the datagram never arrived}"
+        fi
+    fi
+    [ "$_CROSS_PROCESS_UDP" = "works" ] && return 0
+    # A SKIP here is a macOS exception only.  On Linux a broken /dev/udp
+    # delivery would silently drop every UDP case, so it is a gate failure.
+    if [ "$(uname -s)" = "Darwin" ]; then
+        _skip "$1: this host does not deliver a /dev/udp datagram written by a child process (${_CROSS_PROCESS_UDP_DETAIL})"
+    else
+        _bad "$1: /dev/udp delivery from a child process is broken on $(uname -s)"
+    fi
+    return 1
+}
+
+_cross_process_udp_works() {
+    local dir pid i
+    dir="$WORK/udp-probe"
+    rm -rf "$dir"
+    mkdir -p "$dir" || {
+        _CROSS_PROCESS_UDP_DETAIL="the probe workspace could not be created"
+        return 1
+    }
+    cat >"$dir/listen.py" <<'PY'
+import socket
+import sys
+
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sock.bind(("127.0.0.1", 0))
+sock.settimeout(2)
+with open(sys.argv[1], "w") as port_file:
+    port_file.write(str(sock.getsockname()[1]))
+try:
+    sock.recvfrom(65535)
+except OSError:
+    sys.exit(1)
+sock.close()
+PY
+    printf 'probe' >"$dir/payload"
+    python3 "$dir/listen.py" "$dir/port" >"$dir/out" 2>"$dir/err" &
+    pid=$!
+    for i in $(seq 1 100); do
+        [ -s "$dir/port" ] && break
+        sleep 0.05
+    done
+    if [ ! -s "$dir/port" ]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        _CROSS_PROCESS_UDP_DETAIL="the probe listener did not start"
+        return 1
+    fi
+    # Descriptor opened in this shell, datagram written by a child: the same
+    # shape the handler uses.
+    # shellcheck disable=SC2016 # positional parameters expand in the child shell
+    "$BASH_BIN" -c 'exec 9<>"/dev/udp/$1/$2" || exit 1; cat "$3" >&9 || exit 1' \
+        _ 127.0.0.1 "$(cat "$dir/port")" "$dir/payload" >/dev/null 2>&1 || true
+    wait "$pid" 2>/dev/null
+}
+
+# ---------------------------------------------------------------------------
 # Lifecycle fixtures
 # ---------------------------------------------------------------------------
 
@@ -351,10 +450,38 @@ EOF2
     chmod +x "$WORK/route-eth"
 }
 
+# _fake_socat — the lifecycle fixture's listener.
+#
+# It binds nothing, so it has to publish the same /proc identity a real socat
+# listener gets from the kernel: its argv (which carries the exact listener
+# spec) and a descriptor table that owns the listening socket inode.  Without
+# both, fw_dns_ready cannot tell our listener from a process that grabbed the
+# port, and it fails closed by design.  The inode numbers match
+# _write_listener_tables.
 _fake_socat() {
     cat >"$WORK/fake-socat" <<'EOF2'
 #!/bin/bash
-trap 'exit 0' TERM INT
+owner="${FW_DNS_PROC:-/proc}/$$"
+mkdir -p "$owner/fd" 2>/dev/null || true
+{
+    printf 'fake-socat\0'
+    for arg in "$@"; do
+        printf '%s\0' "$arg"
+    done
+} >"$owner/cmdline" 2>/dev/null || true
+
+inode=""
+case "$*" in
+    *UDP4-LISTEN*) inode=113 ;;
+    *UDP6-LISTEN*) inode=114 ;;
+    *TCP4-LISTEN*) inode=111 ;;
+    *TCP6-LISTEN*) inode=112 ;;
+esac
+if [ -n "$inode" ]; then
+    ln -sf "socket:[$inode]" "$owner/fd/3" 2>/dev/null || true
+fi
+
+trap 'rm -rf "$owner" 2>/dev/null; exit 0' TERM INT
 while :; do sleep 0.2; done
 EOF2
     chmod +x "$WORK/fake-socat"
@@ -362,7 +489,7 @@ EOF2
 
 _reset_lifecycle_env() {
     fw_dns_stop >/dev/null 2>&1 || true
-    rm -rf "$WORK/dns" "$HOME_DIR/.local"
+    rm -rf "$WORK/dns" "$HOME_DIR/.local" "${FW_DNS_PROC:?}"/[0-9]*
     _write_listener_tables
     _route_tun
     _route_eth
@@ -491,6 +618,39 @@ test_ready_false_when_socket_absent() {
     fi
 }
 
+# A listener restart leaves a window in which another process can take the
+# address:port.  The port is still listening, so only the socket inode can tell
+# that it is no longer ours.
+test_ready_false_when_socket_is_owned_by_another_process() {
+    _reset_lifecycle_env
+    _start_dns_mode TUN || { _bad "ready fails closed when another process owns the socket"; return; }
+    printf '%s\n' "$(_net_line 0 0100007F:041D 00000000:0000 07 9099)" >"$WORK/proc/net/udp"
+    local err=""
+    if err=$(fw_dns_ready 2>&1); then
+        _bad "ready fails closed when another process owns the socket"
+    else
+        _ok "ready fails closed when another process owns the socket"
+    fi
+    if printf '%s' "$err" | grep -q 'does not own the udp/ipv4 socket'; then
+        _ok "a stolen listener is reported with its socket inodes"
+    else
+        _bad "a stolen listener is reported with its socket inodes"
+    fi
+}
+
+test_ready_false_when_ownership_cannot_be_verified() {
+    _reset_lifecycle_env
+    _start_dns_mode TUN || { _bad "ready fails closed when ownership cannot be verified"; return; }
+    local pid
+    pid=$(sed -n '1p' "$WORK/dns/tcp4.pid")
+    rm -rf "${FW_DNS_PROC:?}/$pid/fd"
+    if fw_dns_ready >/dev/null 2>&1; then
+        _bad "ready fails closed when ownership cannot be verified"
+    else
+        _ok "ready fails closed when ownership cannot be verified"
+    fi
+}
+
 test_stop_refuses_unowned_pidfile() {
     _reset_lifecycle_env
     mkdir -p "$WORK/dns"
@@ -612,6 +772,7 @@ test_socks_start_succeeds() {
 # ---------------------------------------------------------------------------
 
 test_tun_udp_query() {
+    _require_cross_process_udp "TUN resolves a UDP query with an exact binary reply" || return 0
     _make_query
     _start_fixture udp || return
     if _run_handler udp tun 127.0.0.1 \
@@ -625,6 +786,7 @@ test_tun_udp_query() {
 }
 
 test_tun_ipv6_udp_query() {
+    _require_cross_process_udp "TUN resolves over an IPv6 UDP resolver" || return 0
     _make_query
     _start_fixture udp6 || return
     if _run_handler udp tun "::1" \
@@ -638,6 +800,7 @@ test_tun_ipv6_udp_query() {
 }
 
 test_tun_truncated_reply_retries_tcp() {
+    _require_cross_process_udp "a truncated UDP reply is retried over TCP" || return 0
     _make_query
     _start_fixture udp-tc || return
     if _run_handler udp tun 127.0.0.1 \
@@ -686,6 +849,25 @@ test_tcp_client_framing() {
         _ok "TCP client framing is preserved end to end"
     else
         _bad "TCP client framing is preserved end to end"
+    fi
+    _cleanup_fixture
+}
+
+# A well framed answer that belongs to another query must never reach the
+# client; this is what makes the fixture's header layout load bearing.
+test_mismatched_reply_is_not_forwarded() {
+    _make_tcp_query
+    _start_fixture tcp-badid || return
+    if _run_handler tcp tun 127.0.0.1 \
+        FW_DNS_UPSTREAM_PORT="$(cat "$FIX_PORT")" FW_DNS_TUNNEL=tun0; then
+        _bad "a reply with another transaction ID is not forwarded"
+    else
+        _ok "a reply with another transaction ID is not forwarded"
+    fi
+    if [ -s "$WORK/reply.bin" ]; then
+        _bad "a mismatched reply leaves no bytes for the client"
+    else
+        _ok "a mismatched reply leaves no bytes for the client"
     fi
     _cleanup_fixture
 }
@@ -853,13 +1035,27 @@ test_socks_loopback_target_rejected() {
 
 # ---------------------------------------------------------------------------
 
+_HARNESS_COMPLETE=0
+
+# test_summary is the EXIT trap.  A trap that only runs its last command does
+# not publish that command's status, so the script must exit explicitly: a
+# harness that printed failures and then exited 0 made run_tests.sh report a
+# green gate.  A run that stops before the last case is a harness failure too.
 test_summary() {
+    local status=0
     _cleanup_fixture
     fw_dns_stop >/dev/null 2>&1 || true
     rm -rf "$WORK"
     echo ""
-    echo "firewall_dns: ${PASS} passed, ${FAIL} failed"
-    [ "$FAIL" -eq 0 ]
+    echo "firewall_dns: ${PASS} passed, ${FAIL} failed, ${SKIP} skipped"
+    if [ "$_HARNESS_COMPLETE" -ne 1 ]; then
+        echo "firewall_dns: harness stopped before the final case" >&2
+        status=1
+    fi
+    if [ "$FAIL" -ne 0 ]; then
+        status=1
+    fi
+    exit "$status"
 }
 
 trap test_summary EXIT
@@ -873,6 +1069,8 @@ test_start_stop_ready_cycle
 test_start_replaces_previous_generation
 test_ready_false_when_listener_dies
 test_ready_false_when_socket_absent
+test_ready_false_when_socket_is_owned_by_another_process
+test_ready_false_when_ownership_cannot_be_verified
 test_stop_refuses_unowned_pidfile
 test_captured_upstream_rejects_embedded_resolver
 test_captured_loopback_upstream_fails_closed
@@ -892,6 +1090,7 @@ test_tun_ipv6_udp_query
 test_tun_truncated_reply_retries_tcp
 test_tun_udp_timeout_falls_back_tcp
 test_tcp_client_framing
+test_mismatched_reply_is_not_forwarded
 test_tun_ipv6_tcp_fallback
 test_socks5_no_auth
 test_socks5_username_password
@@ -904,3 +1103,5 @@ test_tun_hostname_upstream_rejected
 test_tun_embedded_resolver_rejected
 test_no_upstream_rejected
 test_socks_loopback_target_rejected
+
+_HARNESS_COMPLETE=1
