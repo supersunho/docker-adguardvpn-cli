@@ -7,6 +7,8 @@ set -euo pipefail
 #   - scripts/generate-dotenv.sh produces .env.example byte-for-byte
 #   - No deprecated variable names exist in docs or .env.example
 #   - ADGUARD_SHOW_LOG_LEVEL and ADGUARD_MAX_WAIT_TIME are documented
+#   - The README environment table matches the config schema by name and
+#     default (structural, not a per-variable grep)
 #   - Backup artifacts are removed
 #   - .gitignore covers *.bak and *.bak2
 #
@@ -220,6 +222,138 @@ test_puid_pgid_not_in_schema() {
 }
 
 # =============================================================================
+# Test 10: README environment table matches the config schema
+# =============================================================================
+#
+# The README table is the user-facing source for names and defaults, and the
+# config schema is the source of truth.  Compare both directions so a deleted
+# row, a stale row, or a changed default fails here instead of drifting.
+
+test_readme_env_table_matches_schema() {
+    local tmpdir
+    tmpdir=$(mktemp -d)
+    # shellcheck disable=SC2064  # intentional: expand tmpdir now (local var)
+    trap "rm -rf '${tmpdir}'" RETURN
+
+    local schema_rows="${tmpdir}/schema.tsv"
+    local readme_rows="${tmpdir}/readme.tsv"
+    local report="${tmpdir}/report.tsv"
+
+    if ! (
+        # shellcheck source=../scripts/lib/config.sh
+        source "${PROJECT_DIR}/scripts/lib/config.sh"
+        for key in "${_CONFIG_KEYS[@]}"; do
+            default="${_CONFIG_DEFAULT[$key]}"
+            # Optional keys render as an empty value in .env.example, so the
+            # documented default is empty rather than the schema fallback.
+            if [ -n "${_CONFIG_OPTIONAL[$key]:-}" ]; then
+                default=""
+            fi
+            printf '%s\t%s\n' "$key" "$default"
+        done
+    ) > "$schema_rows" 2>/dev/null; then
+        echo "  FAIL: could not read the config schema from scripts/lib/config.sh"
+        FAIL=$((FAIL + 1))
+        return
+    fi
+
+    if [ ! -s "$schema_rows" ]; then
+        echo "  FAIL: scripts/lib/config.sh declares no config keys"
+        FAIL=$((FAIL + 1))
+        return
+    fi
+
+    if ! grep -qF '| Variable | Description | Default | Allowed values |' "${PROJECT_DIR}/README.md" 2>/dev/null; then
+        echo "  FAIL: README.md environment reference table not found (expected header '| Variable | Description | Default | Allowed values |')"
+        FAIL=$((FAIL + 1))
+        return
+    fi
+
+    awk -F'|' '
+        /^\| Variable \| Description \| Default \| Allowed values \|/ { in_table = 1; next }
+        in_table && /^[[:space:]]*$/ { in_table = 0 }
+        in_table && /^<\/details>/ { in_table = 0 }
+        in_table {
+            var = $2
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", var)
+            if (var !~ /^`ADGUARD_[A-Z0-9_]+`$/) next
+            gsub(/`/, "", var)
+            def = $4
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", def)
+            if (def == "_(empty)_") {
+                def = ""
+            } else {
+                gsub(/`/, "", def)
+            }
+            printf "%s\t%s\n", var, def
+        }
+    ' "${PROJECT_DIR}/README.md" > "$readme_rows"
+
+    if [ ! -s "$readme_rows" ]; then
+        echo "  FAIL: README.md environment table has no parsable ADGUARD_* rows"
+        FAIL=$((FAIL + 1))
+        return
+    fi
+
+    awk -F'\t' '
+        function shown(value) { return value == "" ? "_(empty)_" : value }
+        FNR == NR { schema[$1] = $2; order[++count] = $1; next }
+        {
+            if ($1 in seen) {
+                printf "DUPLICATE\t%s\t-\t-\n", $1
+                next
+            }
+            seen[$1] = 1
+            if (!($1 in schema)) {
+                printf "EXTRA\t%s\t-\t-\n", $1
+                next
+            }
+            if ($2 != schema[$1]) {
+                printf "DEFAULT\t%s\t%s\t%s\n", $1, shown(schema[$1]), shown($2)
+            }
+        }
+        END {
+            for (i = 1; i <= count; i++) {
+                if (!(order[i] in seen)) {
+                    printf "MISSING\t%s\t%s\t-\n", order[i], shown(schema[order[i]])
+                }
+            }
+        }
+    ' "$schema_rows" "$readme_rows" > "$report"
+
+    local failures=0 kind var expected actual
+    while IFS=$'\t' read -r kind var expected actual; do
+        case "$kind" in
+            MISSING)
+                printf '  FAIL: README.md environment table is missing %s (schema default %s)\n' \
+                    "$var" "$expected"
+                failures=$((failures + 1))
+                ;;
+            EXTRA)
+                printf '  FAIL: README.md environment table documents %s, which is not in scripts/lib/config.sh\n' "$var"
+                failures=$((failures + 1))
+                ;;
+            DEFAULT)
+                printf '  FAIL: README.md default for %s is %s, schema default is %s\n' \
+                    "$var" "$actual" "$expected"
+                failures=$((failures + 1))
+                ;;
+            DUPLICATE)
+                printf '  FAIL: README.md environment table documents %s more than once\n' "$var"
+                failures=$((failures + 1))
+                ;;
+        esac
+    done < "$report"
+
+    if [ "$failures" -eq 0 ]; then
+        echo "  PASS: README.md environment table matches the schema ($(wc -l < "$schema_rows" | tr -d ' ') variables, names and defaults)"
+        PASS=$((PASS + 1))
+    else
+        FAIL=$((FAIL + failures))
+    fi
+}
+
+# =============================================================================
 # Main
 # =============================================================================
 
@@ -245,6 +379,8 @@ echo ""
 test_gitignore_covers_backups
 echo ""
 test_puid_pgid_not_in_schema
+echo ""
+test_readme_env_table_matches_schema
 echo ""
 
 echo "=========================================="
