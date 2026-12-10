@@ -17,6 +17,16 @@ source "${PROJECT_DIR}/scripts/lib/logging.sh"
 source "${PROJECT_DIR}/scripts/lib/error_handling.sh"
 source "${PROJECT_DIR}/scripts/lib/config.sh"
 
+# This suite asserts schema defaults, so an ADGUARD_* variable exported by the
+# caller's shell must not leak in and silently replace the value under test
+# (e.g. ADGUARD_USE_KILL_SWITCH_CHECK_INTERVAL=15 in the environment made the
+# "default is 8" assertion fail on a correct implementation). Start from the
+# schema's own key list and let config_export_defaults re-derive every value.
+for _schema_key in "${_CONFIG_KEYS[@]}"; do
+    unset "$_schema_key"
+done
+unset _schema_key
+
 test_unset_logging_variables_are_initialized() {
     unset ADGUARD_SHOW_LOG ADGUARD_SHOW_SUMMARY ADGUARD_SHOW_LOG_LEVEL
 
@@ -89,6 +99,71 @@ test_normalize_canonicalizes_values() {
         "DEBUG" "${ADGUARD_SHOW_LOG_LEVEL}"
     assertEquals "CONNECTION_TYPE canonicalized to schema case" \
         "SOCKS" "${ADGUARD_CONNECTION_TYPE}"
+}
+
+# =============================================================================
+# Legacy TUN routing values — upgrade compatibility
+#
+# TUN_ONLY / PROXY_ONLY are wrapper-era values that the AdGuard VPN CLI
+# rejects (it kept its own AUTO default instead). An existing .env must be
+# mapped with a visible warning, not turned into a startup failure. Truly
+# unknown values must still be rejected.
+# =============================================================================
+
+test_legacy_tun_routing_values_map_to_auto() {
+    local previous="${ADGUARD_TUN_ROUTING_MODE:-AUTO}"
+    local value output rc mapped_warning readme_hint outfile
+    # config_normalize must run in this shell (not a command substitution) so
+    # the assertion sees the value it exported.
+    outfile=$(mktemp)
+
+    for value in TUN_ONLY PROXY_ONLY tun_only proxy_only; do
+        export ADGUARD_TUN_ROUTING_MODE="$value"
+        rc=0
+        config_normalize > "$outfile" 2>&1 || rc=$?
+        output="$(cat "$outfile")"
+
+        assertEquals "legacy ${value} does not fail normalization" 0 "$rc"
+        assertEquals "legacy ${value} maps to AUTO" "AUTO" "${ADGUARD_TUN_ROUTING_MODE}"
+
+        case "$output" in
+            *"legacy value '${value}'"*"using AUTO"*) mapped_warning=true ;;
+            *) mapped_warning=false ;;
+        esac
+        assertTrue "legacy ${value} warning names the old and effective value" "$mapped_warning"
+
+        case "$output" in
+            *"TUN routing mode migration"*) readme_hint=true ;;
+            *) readme_hint=false ;;
+        esac
+        assertTrue "legacy ${value} warning points at the README migration" "$readme_hint"
+    done
+
+    rm -f "$outfile"
+    export ADGUARD_TUN_ROUTING_MODE="$previous"
+}
+
+test_mapped_routing_value_passes_validation() {
+    local previous="${ADGUARD_TUN_ROUTING_MODE:-AUTO}"
+    local rc=0
+
+    export ADGUARD_TUN_ROUTING_MODE="TUN_ONLY"
+    config_normalize >/dev/null 2>&1 || true
+    config_validate >/dev/null 2>&1 || rc=$?
+    assertEquals "mapped routing value passes validation" 0 "$rc"
+
+    export ADGUARD_TUN_ROUTING_MODE="$previous"
+}
+
+test_unknown_routing_value_is_still_rejected() {
+    local previous="${ADGUARD_TUN_ROUTING_MODE:-AUTO}"
+    local rc=0
+
+    export ADGUARD_TUN_ROUTING_MODE="TUN_AND_PROXY"
+    config_normalize >/dev/null 2>&1 || rc=$?
+    assertEquals "unknown routing value is still rejected" 1 "$rc"
+
+    export ADGUARD_TUN_ROUTING_MODE="$previous"
 }
 
 # =============================================================================

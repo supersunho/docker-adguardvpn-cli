@@ -302,8 +302,17 @@ config_normalize() {
                     export "${key}=${canonical}"
                 elif [ "$key" = ADGUARD_TUN_ROUTING_MODE ] &&
                     [[ ${val^^} = TUN_ONLY || ${val^^} = PROXY_ONLY ]]; then
-                    log ERROR "${key}: legacy value '${val}' is unsupported by AdGuard VPN CLI. Select AUTO, SCRIPT, or NONE according to who manages routes."
-                    err=1
+                    # Upgrade compatibility: TUN_ONLY/PROXY_ONLY are wrapper-era
+                    # values.  AdGuard VPN CLI v1.8.x rejects both and silently
+                    # keeps its own default routing, so existing .env files have
+                    # effectively been running on the CLI default (AUTO) since
+                    # then.  Mapping them to AUTO preserves that observed
+                    # behavior and keeps startup working.  SCRIPT would require a
+                    # user-provided route script and NONE would stop route
+                    # management, so both would change behavior on upgrade
+                    # rather than preserve it.  Unmappable values still fail.
+                    export "${key}=AUTO"
+                    log_force WARN "${key}: legacy value '${val}' is no longer supported by AdGuard VPN CLI; using AUTO (the CLI default this deployment already used). Migration: set ADGUARD_TUN_ROUTING_MODE=AUTO (or SCRIPT/NONE) in .env and recreate the container — see README 'TUN routing mode migration'."
                 else
                     log ERROR "${key}: must be one of ${_CONFIG_ENUM[$key]} (got '${val}')"
                     err=1

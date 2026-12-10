@@ -80,17 +80,53 @@ test_routing_enum_matches_real_cli() {
     fi
 }
 
-test_legacy_routing_values_report_migration() {
-    local value output
+# Upgrade path contract: a wrapper-era TUN_ONLY/PROXY_ONLY in an existing .env
+# must not abort startup. config_bootstrap maps it to a supported enum value,
+# reports the mapping (naming the README migration section) as a warning, and
+# keeps booting. Only unmappable values are still rejected.
+test_legacy_routing_values_map_with_migration_warning() {
+    local value output rc final
     for value in TUN_ONLY PROXY_ONLY; do
-        if output=$(ADGUARD_TUN_ROUTING_MODE="$value" bash -c '
+        rc=0
+        # The final value is echoed after config_bootstrap, so the subshell
+        # re-exits with the bootstrap status instead of the printf status.
+        output=$(ADGUARD_TUN_ROUTING_MODE="$value" bash -c '
             source "$1/scripts/utils.sh"
             config_bootstrap
-        ' _ "$PROJECT_DIR" 2>&1) || [[ "$output" != *"Select AUTO, SCRIPT, or NONE"* ]]; then
-            _bad "legacy $value is rejected with migration guidance"
+            rc=$?
+            printf "\n__ROUTING_FINAL__=%s\n" "${ADGUARD_TUN_ROUTING_MODE}"
+            exit "$rc"
+        ' _ "$PROJECT_DIR" 2>&1) || rc=$?
+
+        if [ "$rc" -eq 0 ]; then
+            _ok "legacy $value bootstraps successfully (upgrade does not abort)"
         else
-            _ok "legacy $value is rejected with migration guidance"
+            _bad "legacy $value bootstraps successfully (exit $rc)"
+            continue
         fi
+
+        if [[ "$output" == *"legacy value '${value}'"*"using AUTO"* ]]; then
+            _ok "legacy $value reports the mapping to AUTO"
+        else
+            _bad "legacy $value reports the mapping to AUTO"
+        fi
+
+        if [[ "$output" == *"TUN routing mode migration"* ]]; then
+            _ok "legacy $value points at the README migration section"
+        else
+            _bad "legacy $value points at the README migration section"
+        fi
+
+        final="${output##*__ROUTING_FINAL__=}"
+        final="${final%%$'\n'*}"
+        case "$final" in
+            AUTO|SCRIPT|NONE)
+                _ok "legacy $value leaves a supported routing mode ($final)"
+                ;;
+            *)
+                _bad "legacy $value leaves a supported routing mode (got '${final}')"
+                ;;
+        esac
     done
 }
 
@@ -194,10 +230,19 @@ test_no_release_automation_change() {
 
 # ---------------------------------------------------------------------------
 
+# test_summary is the EXIT trap.  A trap that only returns does not publish its
+# return value as the script's status, so the harness must exit explicitly: a
+# summary that printed failures and then let the script exit 0 made
+# run_tests.sh report a green gate.  A status the trap entered with is
+# preserved, never overwritten with 0.
 test_summary() {
+    local status=$?
     echo ""
     echo "release: ${PASS} passed, ${FAIL} failed"
-    [ "$FAIL" -eq 0 ]
+    if [ "$FAIL" -ne 0 ]; then
+        status=1
+    fi
+    exit "$status"
 }
 
 trap test_summary EXIT
@@ -207,7 +252,7 @@ test_release_mode_runs_all_firewall_suites
 test_release_gate_references_docker_checks
 test_release_gate_is_ci_only_for_docker
 test_routing_enum_matches_real_cli
-test_legacy_routing_values_report_migration
+test_legacy_routing_values_map_with_migration_warning
 test_init_fails_closed_on_rejected_routing_mode
 test_no_secret_patterns_in_tracked_files
 test_no_agent_local_paths_in_tracked_files

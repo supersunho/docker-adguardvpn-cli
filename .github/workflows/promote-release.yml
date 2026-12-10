@@ -202,7 +202,12 @@ jobs:
 
                     The stable and `latest` image tags on Docker Hub and GHCR point to the same multi-platform image digest as the pre-release.
 
-                    See the pre-release notes for the changes in this version.
+                    ### ⚠️ Behavioral changes since the pre-release
+
+                    - `ADGUARD_TUN_ROUTING_MODE`: the AdGuard VPN CLI no longer accepts the legacy `TUN_ONLY` / `PROXY_ONLY` values. The gateway maps them to `AUTO` and logs a warning instead of refusing to start; set `AUTO`, `SCRIPT`, or `NONE` in `.env` and recreate the container to complete the migration (README, "TUN routing mode migration").
+                    - With the preventive firewall enabled, a workload that keeps `NET_RAW` is refused admission; drop `NET_RAW` (or `ALL`) from the workload before admitting it (README, "Preventive firewall").
+
+                    See the pre-release notes for the remaining changes in this version.
                     https://github.com/${{ github.repository }}/releases/tag/${{ inputs.existing_tag }}
                   prerelease: false
                   make_latest: true

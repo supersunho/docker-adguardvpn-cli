@@ -63,7 +63,7 @@ test_auth_failures_reset_data_on_threshold() {
     rm -rf "$test_dir"
 }
 
-test_oauth_retry_keeps_settings_and_failure_count() {
+test_oauth_retry_keeps_settings_and_counter() {
     local test_dir rc=0
     test_dir=$(mktemp -d)
     if (
@@ -98,9 +98,11 @@ test_oauth_retry_keeps_settings_and_failure_count() {
             return 2
         }
         if _oauth_login; then exit 99; fi
-        [[ -f $DATA_DIR/retry-verified && $(cat "$AUTH_FAILURE_FILE" 2>/dev/null) == 2 ]]
+        # Device-code retries clear the cached code only; they no longer
+        # advance the session-reset counter, so the seeded 1 must not move.
+        [[ -f $DATA_DIR/retry-verified && $(cat "$AUTH_FAILURE_FILE" 2>/dev/null) == 1 ]]
     ); then :; else rc=$?; fi
-    assert_equals "retry clears only session and counts one total failure" 0 "$rc"
+    assert_equals "device-code retry clears only the cached code and keeps the counter" 0 "$rc"
     rm -rf "$test_dir"
 }
 
@@ -112,6 +114,7 @@ test_oauth_retry_stops_if_code_cleanup_fails() {
         ADGUARD_AUTH_TIMEOUT=20; OAUTH_ATTEMPT_WINDOW=10; OAUTH_MAX_ATTEMPTS=2
         ADGUARD_AUTH_RESET_AFTER_FAILURES=1
         mkdir "$DATA_DIR/adguardvpn-cli.conf"
+        printf 'session\n' > "$DATA_DIR/session.json"
         touch "$DATA_DIR/firewall-lan.allow"
         # shellcheck disable=SC1090
         source <(sed -n '/^_clear_auth_failures() {/,/^_oauth_login_banner() {/p' "$PROJECT_DIR/scripts/init.sh" | sed '$d')
@@ -122,10 +125,12 @@ test_oauth_retry_stops_if_code_cleanup_fails() {
         # shellcheck disable=SC2329  # Called by the sourced login loop.
         _oauth_login_attempt() { printf 'attempt\n' >> "$DATA_DIR/attempts"; return 2; }
         if _oauth_login; then exit 99; fi
-        [[ $(cat "$DATA_DIR/attempts") == attempt && $(cat "$AUTH_FAILURE_FILE") == 1 &&
-            -f $DATA_DIR/firewall-lan.allow ]]
+        # A local cleanup failure is not an authentication denial: the retry
+        # stops, the session survives and the reset counter is not touched.
+        [[ $(cat "$DATA_DIR/attempts") == attempt && ! -e $AUTH_FAILURE_FILE &&
+            -f $DATA_DIR/session.json && -f $DATA_DIR/firewall-lan.allow ]]
     ); then :; else rc=$?; fi
-    assert_equals "failed code cleanup stops retry and preserves threshold count" 0 "$rc"
+    assert_equals "failed code cleanup stops retry without counting an auth failure" 0 "$rc"
     rm -rf "$test_dir"
 }
 
@@ -251,19 +256,365 @@ test_init_references_persistent_identity_in_reset_log() {
     fi
 }
 
+# =============================================================================
+# Explicit denial vs transient authentication failures (auth-reset safety)
+#
+# The reset deletes the saved session and the CLI configuration. Only an
+# explicit authentication denial may advance ADGUARD_AUTH_RESET_AFTER_FAILURES.
+# A network failure, a local timeout or a device code that was never approved
+# only drives retry/reissue and must leave a valid session untouched.
+# =============================================================================
+
+# Write a mock adguardvpn-cli that prints a device code, optionally prints an
+# extra line, waits, then exits.
+_make_login_stub() {
+    local bin_dir="$1" delay="$2" exit_code="$3" extra="${4:-}"
+    local extra_line=""
+    if [ -n "$extra" ]; then
+        extra_line="printf '%s\\n' '${extra}'"
+    fi
+
+    cat > "${bin_dir}/adguardvpn-cli" << STUB
+#!/bin/bash
+case "\${1:-}" in
+    login)
+        printf '%s\n' 'You need to authorize: https://auth.adguard.io/device_code?user_code=TEST-CODE'
+        ${extra_line}
+        sleep ${delay}
+        exit ${exit_code}
+        ;;
+    *) exit 0 ;;
+esac
+STUB
+    chmod +x "${bin_dir}/adguardvpn-cli"
+}
+
+test_transient_oauth_failures_preserve_session() {
+    local test_dir rc=0
+    test_dir=$(mktemp -d)
+    mkdir -p "${test_dir}/bin"
+    # Keep the retry backoff fast without touching production code.
+    printf '%s\n' '#!/bin/bash' 'exit 0' > "${test_dir}/bin/sleep"
+    chmod +x "${test_dir}/bin/sleep"
+
+    if (
+        # shellcheck disable=SC2030,SC2031  # intentional subshell-local PATH
+        PATH="${test_dir}/bin:${PATH}"
+        DATA_DIR="$test_dir"; AUTH_FAILURE_FILE="$DATA_DIR/.auth-failures"
+        ADGUARD_AUTH_TIMEOUT=10; OAUTH_ATTEMPT_WINDOW=5; OAUTH_MAX_ATTEMPTS=2
+        ADGUARD_AUTH_RESET_AFTER_FAILURES=1; ADGUARD_PERSISTENT_IDENTITY=false
+        mkdir -p "$DATA_DIR"
+        printf 'session\n' > "$DATA_DIR/session.json"
+        printf 'cli config\n' > "$DATA_DIR/adguardvpn-cli.conf"
+        # shellcheck disable=SC1090
+        source <(sed -n '/^_clear_auth_failures() {/,/^_oauth_login_banner() {/p' "$PROJECT_DIR/scripts/init.sh" | sed '$d')
+        # shellcheck disable=SC1090
+        source <(sed -n '/^_oauth_login() {/,/^}/p' "$PROJECT_DIR/scripts/init.sh")
+        # shellcheck disable=SC2329  # Called by the sourced login loop.
+        _oauth_login_banner() { :; }
+        # shellcheck disable=SC2329  # Called by the sourced login loop.
+        _oauth_login_attempt() { return 3; }
+        if _oauth_login; then exit 99; fi
+        [[ -f $DATA_DIR/session.json && -f $DATA_DIR/adguardvpn-cli.conf &&
+            ! -e $AUTH_FAILURE_FILE ]]
+    ); then :; else rc=$?; fi
+
+    assert_equals "transient CLI/network failures do not reset a valid session" 0 "$rc"
+    rm -rf "$test_dir"
+}
+
+test_explicit_auth_denial_is_counted() {
+    local test_dir rc=0
+    test_dir=$(mktemp -d)
+    mkdir -p "${test_dir}/bin"
+    printf '%s\n' '#!/bin/bash' 'exit 0' > "${test_dir}/bin/sleep"
+    chmod +x "${test_dir}/bin/sleep"
+
+    if (
+        # shellcheck disable=SC2030,SC2031  # intentional subshell-local PATH
+        PATH="${test_dir}/bin:${PATH}"
+        DATA_DIR="$test_dir"; AUTH_FAILURE_FILE="$DATA_DIR/.auth-failures"
+        ADGUARD_AUTH_TIMEOUT=10; OAUTH_ATTEMPT_WINDOW=5; OAUTH_MAX_ATTEMPTS=1
+        ADGUARD_AUTH_RESET_AFTER_FAILURES=1; ADGUARD_PERSISTENT_IDENTITY=false
+        mkdir -p "$DATA_DIR"
+        printf 'session\n' > "$DATA_DIR/session.json"
+        printf 'cli config\n' > "$DATA_DIR/adguardvpn-cli.conf"
+        # shellcheck disable=SC1090
+        source <(sed -n '/^_clear_auth_failures() {/,/^_oauth_login_banner() {/p' "$PROJECT_DIR/scripts/init.sh" | sed '$d')
+        # shellcheck disable=SC1090
+        source <(sed -n '/^_oauth_login() {/,/^}/p' "$PROJECT_DIR/scripts/init.sh")
+        # shellcheck disable=SC2329  # Called by the sourced login loop.
+        _oauth_login_banner() { :; }
+        # An explicit denial counts even though the attempt reports it
+        # through return code 3 (no device code was issued).
+        # shellcheck disable=SC2329  # Called by the sourced login loop.
+        _oauth_login_attempt() { OAUTH_ATTEMPT_AUTH_DENIED=true; return 3; }
+        if _oauth_login; then exit 99; fi
+        [[ ! -e $DATA_DIR/session.json && ! -e $DATA_DIR/adguardvpn-cli.conf &&
+            ! -e $AUTH_FAILURE_FILE ]]
+    ); then :; else rc=$?; fi
+
+    assert_equals "explicit authentication errors still advance the reset counter" 0 "$rc"
+    rm -rf "$test_dir"
+}
+
+test_login_output_auth_error_classification() {
+    local test_dir rc=0
+    test_dir=$(mktemp -d)
+    cat > "${test_dir}/runner.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+source <(sed -n '/^_login_output_reports_auth_error() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
+_login_output_reports_auth_error 'Error: authentication failed (401)' || exit 1
+_login_output_reports_auth_error 'Invalid credentials' || exit 2
+_login_output_reports_auth_error 'dial tcp: network is unreachable' && exit 3
+_login_output_reports_auth_error '' && exit 4
+_login_output_reports_auth_error 'network error: authentication error while contacting the server' && exit 5
+_login_output_reports_auth_error 'authentication failed: connection reset by peer' && exit 6
+_login_output_reports_auth_error 'authentication failed' || exit 7
+exit 0
+RUNNER
+    chmod +x "${test_dir}/runner.sh"
+    if bash "${test_dir}/runner.sh" >/dev/null 2>&1; then :; else rc=$?; fi
+    rm -rf "$test_dir"
+
+    assert_equals "explicit auth errors are classified, network errors are not" 0 "$rc"
+}
+
+test_login_attempt_does_not_sleep_past_budget() {
+    local test_dir rc=0 output
+    test_dir=$(mktemp -d)
+    mkdir -p "${test_dir}/bin"
+    # The CLI prints a device code and hangs; the attempt budget is 1s.
+    _make_login_stub "${test_dir}/bin" 30 1
+
+    cat > "${test_dir}/runner.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+export PATH="${test_dir}/bin:\${PATH}"
+export ADGUARD_SHOW_LOG=false
+source "${PROJECT_DIR}/scripts/lib/logging.sh"
+source <(sed -n '/^_login_output_reports_auth_error() {/,/^}/p; /^_oauth_login_attempt() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
+_clear_auth_failures() { :; }
+start=\$SECONDS
+_oauth_login_attempt 1
+rc=\$?
+printf 'RC=%s\n' "\$rc"
+printf 'ELAPSED=%s\n' "\$((SECONDS - start))"
+printf 'DENIED=%s\n' "\${OAUTH_ATTEMPT_AUTH_DENIED:-unset}"
+RUNNER
+    chmod +x "${test_dir}/runner.sh"
+    if output=$(bash "${test_dir}/runner.sh" 2>&1); then :; else rc=$?; fi
+
+    local elapsed
+    elapsed=$(printf '%s\n' "$output" | sed -n 's/^ELAPSED=\([0-9]*\)$/\1/p')
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q '^RC=2$' && \
+       printf '%s\n' "$output" | grep -q '^DENIED=false$' && \
+       [ -n "$elapsed" ] && [ "$elapsed" -lt 5 ]; then
+        echo "  PASS: login attempt stops at its budget (elapsed=${elapsed}s, rc=2)"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: login attempt overran its budget or lost the device-code result"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    fi
+    rm -rf "$test_dir"
+}
+
+test_login_success_during_final_wait_is_not_timeout() {
+    local test_dir rc=0 output
+    test_dir=$(mktemp -d)
+    mkdir -p "${test_dir}/bin"
+    # Approval completes 0.5s before the 4s budget expires.
+    _make_login_stub "${test_dir}/bin" 3.5 0
+
+    cat > "${test_dir}/runner.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+export PATH="${test_dir}/bin:\${PATH}"
+export ADGUARD_SHOW_LOG=false
+source "${PROJECT_DIR}/scripts/lib/logging.sh"
+source <(sed -n '/^_login_output_reports_auth_error() {/,/^}/p; /^_oauth_login_attempt() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
+_clear_auth_failures() { :; }
+start=\$SECONDS
+_oauth_login_attempt 4
+rc=\$?
+printf 'RC=%s\n' "\$rc"
+printf 'ELAPSED=%s\n' "\$((SECONDS - start))"
+RUNNER
+    chmod +x "${test_dir}/runner.sh"
+    if output=$(bash "${test_dir}/runner.sh" 2>&1); then :; else rc=$?; fi
+
+    if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q '^RC=0$'; then
+        echo "  PASS: a login that succeeds during the final wait reports success"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: a late successful login was reported as a timeout"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    fi
+    rm -rf "$test_dir"
+}
+
+# Run the real _oauth_login against a mock CLI and assert that the saved
+# session survives and the reset counter holds the expected value.
+# Arguments: label, mock delay, mock exit code, expected counter (0 = no file),
+# optional extra CLI output line.
+_assert_oauth_run_keeps_session() {
+    local label="$1" delay="$2" exit_code="$3" expected_counter="$4" extra="${5:-}"
+    local test_dir rc=0
+    test_dir=$(mktemp -d)
+    mkdir -p "${test_dir}/bin"
+    _make_login_stub "${test_dir}/bin" "$delay" "$exit_code" "$extra"
+
+    cat > "${test_dir}/runner.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+export PATH="${test_dir}/bin:\${PATH}"
+export ADGUARD_SHOW_LOG=false
+export DATA_DIR="${test_dir}"
+export AUTH_FAILURE_FILE="\${DATA_DIR}/.auth-failures"
+export ADGUARD_AUTH_TIMEOUT=1 OAUTH_ATTEMPT_WINDOW=1 OAUTH_MAX_ATTEMPTS=1
+export ADGUARD_AUTH_RESET_AFTER_FAILURES=5 ADGUARD_PERSISTENT_IDENTITY=false
+mkdir -p "\$DATA_DIR"
+printf 'session\n' > "\$DATA_DIR/session.json"
+printf 'cli config\n' > "\$DATA_DIR/adguardvpn-cli.conf"
+source "${PROJECT_DIR}/scripts/lib/logging.sh"
+source <(sed -n '/^_clear_auth_failures() {/,/^_oauth_login_banner() {/p' "${PROJECT_DIR}/scripts/init.sh" | sed '\$d')
+source <(sed -n '/^_login_output_reports_auth_error() {/,/^}/p; /^_oauth_login_attempt() {/,/^}/p; /^_oauth_login() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
+_oauth_login_banner() { :; }
+_oauth_login || true
+[ -f "\$DATA_DIR/session.json" ] || exit 10
+[ -f "\$DATA_DIR/adguardvpn-cli.conf" ] || exit 11
+if [ -e "\$AUTH_FAILURE_FILE" ]; then
+    [ "\$(cat "\$AUTH_FAILURE_FILE")" = "${expected_counter}" ] || exit 12
+elif [ "${expected_counter}" != "0" ]; then
+    exit 13
+fi
+exit 0
+RUNNER
+    chmod +x "${test_dir}/runner.sh"
+    if bash "${test_dir}/runner.sh" >/dev/null 2>&1; then :; else rc=$?; fi
+    rm -rf "$test_dir"
+    assert_equals "$label" 0 "$rc"
+}
+
+test_device_code_network_failure_does_not_reset_session() {
+    _assert_oauth_run_keeps_session \
+        "a network failure after the device code keeps the session and counter" 0.2 1 0
+}
+
+test_device_code_timeout_does_not_reset_session() {
+    _assert_oauth_run_keeps_session \
+        "a local timeout after the device code keeps the session and counter" 30 1 0
+}
+
+test_explicit_denial_after_device_code_is_counted() {
+    _assert_oauth_run_keeps_session \
+        "an explicit denial counts even when a device code was issued" 0.2 1 1 \
+        'authentication failed: access denied'
+}
+
+test_mixed_network_auth_error_does_not_reset_session() {
+    _assert_oauth_run_keeps_session \
+        "a network error that mentions authentication error keeps the session" 0.2 1 0 \
+        'network error: authentication error while contacting the server'
+}
+
+# =============================================================================
+# init.sh startup configuration — routing mode is only fail-closed when routes
+# actually matter (TUN mode or the preventive firewall). In SOCKS mode a CLI
+# rejection must warn and continue, as it did on main.
+# =============================================================================
+
+test_routing_mode_required_conditionally() {
+    local test_dir rc=0
+    test_dir=$(mktemp -d)
+    cat > "${test_dir}/runner.sh" << RUNNER
+#!/bin/bash
+set -uo pipefail
+source <(sed -n '/^_routing_mode_is_required() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
+
+ADGUARD_CONNECTION_TYPE=SOCKS
+ADGUARD_PREVENTIVE_FIREWALL=false
+_routing_mode_is_required && exit 1
+
+ADGUARD_CONNECTION_TYPE=TUN
+ADGUARD_PREVENTIVE_FIREWALL=false
+_routing_mode_is_required || exit 2
+
+ADGUARD_CONNECTION_TYPE=SOCKS
+ADGUARD_PREVENTIVE_FIREWALL=true
+_routing_mode_is_required || exit 3
+
+# The firewall module's helper takes precedence when it is loaded.
+fw_mode_enabled() { return 0; }
+ADGUARD_CONNECTION_TYPE=SOCKS
+ADGUARD_PREVENTIVE_FIREWALL=false
+_routing_mode_is_required || exit 4
+
+exit 0
+RUNNER
+    chmod +x "${test_dir}/runner.sh"
+    if bash "${test_dir}/runner.sh" >/dev/null 2>&1; then :; else rc=$?; fi
+    rm -rf "$test_dir"
+
+    assert_equals "routing mode is required only for TUN or the preventive firewall" 0 "$rc"
+}
+
+test_routing_dispatch_is_guarded() {
+    local init_sh="${PROJECT_DIR}/scripts/init.sh"
+    local guarded=0
+
+    # shellcheck disable=SC2016  # patterns intentionally match literal shell syntax
+    if grep -q 'if _routing_mode_is_required; then' "$init_sh" && \
+       grep -A1 'if _routing_mode_is_required; then' "$init_sh" | \
+           grep -q '_config_set_required "tun-routing-mode"' && \
+       grep -q '^    _config_set "tun-routing-mode" "\$ADGUARD_TUN_ROUTING_MODE"$' "$init_sh"; then
+        guarded=1
+    fi
+
+    assert_equals "rejected routing mode is fatal only in the guarded branch" 1 "$guarded"
+}
+
+test_init_installs_term_trap_for_oauth_children() {
+    local init_sh="${PROJECT_DIR}/scripts/init.sh"
+    local trapped=0
+
+    # shellcheck disable=SC2016  # patterns intentionally match literal shell syntax
+    if grep -q '^trap _init_shutdown TERM INT$' "$init_sh" && \
+       grep -q 'for _pid in \$(jobs -p' "$init_sh"; then
+        trapped=1
+    fi
+
+    assert_equals "init.sh stops its OAuth children on TERM" 1 "$trapped"
+}
+
 echo "=========================================="
 echo " Authentication Recovery Tests"
 echo "=========================================="
 echo ""
 
 test_auth_failures_reset_data_on_threshold
-test_oauth_retry_keeps_settings_and_failure_count
+test_oauth_retry_keeps_settings_and_counter
 test_oauth_retry_stops_if_code_cleanup_fails
 test_auth_detection_does_not_use_runtime_pid_file
 test_init_does_not_clear_socks_auth_before_configuration
 test_persistent_identity_preserved_on_optin_reset
 test_persistent_identity_removed_on_optout_reset
 test_init_references_persistent_identity_in_reset_log
+test_transient_oauth_failures_preserve_session
+test_explicit_auth_denial_is_counted
+test_login_output_auth_error_classification
+test_login_attempt_does_not_sleep_past_budget
+test_login_success_during_final_wait_is_not_timeout
+test_device_code_network_failure_does_not_reset_session
+test_device_code_timeout_does_not_reset_session
+test_explicit_denial_after_device_code_is_counted
+test_mixed_network_auth_error_does_not_reset_session
+test_routing_mode_required_conditionally
+test_routing_dispatch_is_guarded
+test_init_installs_term_trap_for_oauth_children
 
 echo ""
 echo "=========================================="

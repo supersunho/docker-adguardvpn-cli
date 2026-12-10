@@ -309,6 +309,12 @@ docker compose up -d
 
 Start with [`.env.example`](.env.example). Most deployments only need a mode and [server location](#location). See [Preventive firewall](#preventive-firewall) for the settings needed to admit shared-network workloads.
 
+### TUN routing mode migration
+
+`ADGUARD_TUN_ROUTING_MODE` accepts `AUTO`, `SCRIPT`, or `NONE`. The AdGuard VPN CLI no longer recognises the older `TUN_ONLY` and `PROXY_ONLY` values: it rejects them and keeps its own default routing, so an `.env` that still carries one of them has effectively been running on `AUTO`.
+
+The gateway does not refuse to start on those legacy values. It maps them to `AUTO`, logs a warning that names the old and the effective value, and continues — the mapping preserves the routing behavior such deployments already have. To complete the migration, set `ADGUARD_TUN_ROUTING_MODE=AUTO` (or `SCRIPT` when a custom route script owns routing, or `NONE` when nothing should change routes) in `.env` and recreate the gateway with `docker compose up -d`. The warning stops once the stored value is supported. Other unsupported values are still rejected before startup.
+
 <details>
 <summary>Full environment variable reference</summary>
 
