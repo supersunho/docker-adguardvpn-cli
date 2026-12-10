@@ -249,8 +249,14 @@ if [ -z "${FW_DNS_STEP:-}" ]; then
             _fw_tries=$((_fw_tries + 1))
         done
 
-        sleep "$FW_DNS_DEADLINE" &
-        wait "$!" 2>/dev/null || true
+        # Wake twice a second so this process also exits soon after the worker
+        # is gone, even if nothing got round to killing it.
+        _fw_dns_waited=0
+        while [ "$_fw_dns_waited" -lt $((FW_DNS_DEADLINE * 2)) ] && kill -0 "$$" 2>/dev/null; do
+            sleep 0.5 &
+            wait "$!" 2>/dev/null || true
+            _fw_dns_waited=$((_fw_dns_waited + 1))
+        done
         # Past the deadline the request is over: release whatever the worker is
         # blocked on (a reader holding stdin, an attempt in its own group) and
         # then stop the worker itself, so nothing outlives its deadline.

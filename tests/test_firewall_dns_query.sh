@@ -552,6 +552,23 @@ _survivors() {
         | grep -v grep || true
 }
 
+# _wait_no_survivors [ticks] — wait until nothing this request started is left.
+# A normal exit clears immediately (measured: 0 ms to a few hundred ms under
+# load); a process that is really leaked -- an orphan blocked on a socket --
+# never clears, so the bound only decides how long a real leak may stay
+# invisible.  5 s stays well below the 10 s deadline these cases grant, so a
+# worker that ignored its own deadline is still caught here.
+_wait_no_survivors() {
+    local limit="${1:-50}" i=0
+    while [ "$i" -lt "$limit" ]; do
+        [ -z "$(_survivors)" ] && return 0
+        sleep 0.1 &
+        wait "$!" || true
+        i=$((i + 1))
+    done
+    return 1
+}
+
 # _pgid_of <grep pattern> — process group of the first match, empty when none.
 # shellcheck disable=SC2009 # pgrep cannot report the process group we need
 _pgid_of() {
@@ -597,9 +614,8 @@ test_blocked_request_read_is_signalled() {
     elapsed=$(( $(date +%s) - start ))
     # Sample the survivors while the writer still holds the pipe open: an
     # orphaned reader would otherwise end at EOF and hide the leak.
-    sleep 0.3 &
-    wait "$!" || true
-    left=$(_survivors)
+    left=""
+    _wait_no_survivors || left=$(_survivors)
     kill -KILL "$writer" 2>/dev/null || true
     wait "$writer" 2>/dev/null || true
     rm -f "$fifo"
@@ -633,9 +649,8 @@ test_attempt_descendants_share_the_attempt_group() {
     worker_pgids=$(_handler_pgids)
     dd_pgid=$(_pgid_of "dd bs=65535")
     wait "$hp" 2>/dev/null || true
-    sleep 0.3 &
-    wait "$!" || true
-    left=$(_survivors)
+    left=""
+    _wait_no_survivors || left=$(_survivors)
 
     if [ -z "$dd_pgid" ]; then
         _bad "the datagram reader runs inside the attempt's process group (no reader observed)"
@@ -669,9 +684,8 @@ test_cancellation_at_the_spawn_boundary() {
     kill -TERM "$hp" 2>/dev/null || true
     kill -TERM "$hp" 2>/dev/null || true
     wait "$hp" 2>/dev/null || rc=$?
-    sleep 0.4 &
-    wait "$!" || true
-    left=$(_survivors)
+    left=""
+    _wait_no_survivors || left=$(_survivors)
 
     if [ "$rc" -eq 0 ]; then
         _bad "a cancellation at the spawn boundary leaves no group (exit 0)"
@@ -707,9 +721,8 @@ test_reentrant_cancellation_during_cleanup() {
     kill -TERM "$hp" 2>/dev/null || true
     kill -TERM "$hp" 2>/dev/null || true
     wait "$hp" 2>/dev/null || rc=$?
-    sleep 0.4 &
-    wait "$!" || true
-    left=$(_survivors)
+    left=""
+    _wait_no_survivors || left=$(_survivors)
 
     if [ "$rc" -eq 0 ]; then
         _bad "a re-entrant cancellation during cleanup leaves no survivor (exit 0)"
