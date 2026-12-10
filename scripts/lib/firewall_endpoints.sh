@@ -91,6 +91,54 @@ _fw_endpoints_hex_addr() {
     esac
 }
 
+# _fw_endpoints_normalize_addr <family> <addr> — canonicalize an IPv4-mapped
+# IPv6 address (::ffff:a.b.c.d) to plain IPv4.  The kernel reports an IPv4
+# connection of a dual-stack client on tcp6/udp6 as a mapped address, so both
+# discovery paths normalize before they validate and build a tuple: the
+# resulting `ip daddr` rule then matches the IPv4 packet that is really sent,
+# instead of an `ip6 daddr ::ffff:...` rule that never matches it.
+# Sets _FW_ENDPOINTS_NORM_FAMILY and _FW_ENDPOINTS_NORM_ADDR; anything that is
+# not IPv4-mapped is returned unchanged.
+_fw_endpoints_normalize_addr() {
+    local family="${1:-}" addr="${2:-}" last prefix hi lo
+    local IFS=$' \t\n'
+    local -a words=()
+
+    _FW_ENDPOINTS_NORM_FAMILY="$family"
+    _FW_ENDPOINTS_NORM_ADDR="$addr"
+    [ "$family" = "ipv6" ] || return 0
+
+    # Dotted-quad tail: the ::ffff:a.b.c.d spelling, compressed or not.
+    case "$addr" in
+        *:*.*)
+            last="${addr##*:}"
+            prefix="${addr%"$last"}"
+            prefix="${prefix%:}"
+            case "$prefix" in
+                ::[fF][fF][fF][fF]|0:0:0:0:0:[fF][fF][fF][fF]) ;;
+                *) return 0 ;;
+            esac
+            _fw_policy_v4_to_int "$last" >/dev/null || return 0
+            _FW_ENDPOINTS_NORM_FAMILY="ipv4"
+            _FW_ENDPOINTS_NORM_ADDR="$last"
+            return 0
+            ;;
+    esac
+
+    # Hexadecimal words: /proc/net/tcp6 stores ::ffff:a.b.c.d as
+    # 0000:0000:0000:0000:0000:ffff:WWWW:XXXX.
+    read -r -a words <<<"$(_fw_policy_v6_to_words "$addr")" || return 0
+    [ "${#words[@]}" -eq 8 ] || return 0
+    [ "${words[0]}${words[1]}${words[2]}${words[3]}${words[4]}" = "00000000000000000000" ] || return 0
+    [ "${words[5]}" = "ffff" ] || return 0
+    hi=$(( 16#${words[6]} ))
+    lo=$(( 16#${words[7]} ))
+    _FW_ENDPOINTS_NORM_FAMILY="ipv4"
+    _FW_ENDPOINTS_NORM_ADDR=$(printf '%d.%d.%d.%d' \
+        "$(( hi >> 8 ))" "$(( hi & 255 ))" "$(( lo >> 8 ))" "$(( lo & 255 ))")
+    return 0
+}
+
 # fw_endpoint_validate_tuple <proto> <family> <addr> <port>
 fw_endpoint_validate_tuple() {
     local proto="$1" family="$2" addr="$3" port="$4"
@@ -189,6 +237,7 @@ _fw_endpoints_pid_inodes() {
 # in the trusted set (associative array _FW_EP_INODES).
 _fw_endpoints_scan_net() {
     local file="$1" proto="$2" family="$3" line addr_hex port_hex addr port
+    local nfamily naddr
     local -a f=()
 
     [ -r "$file" ] || return 0
@@ -206,11 +255,14 @@ _fw_endpoints_scan_net() {
         port=$((16#$port_hex))
         [ "$port" -gt 0 ] || continue
         addr=$(_fw_endpoints_hex_addr "$family" "$addr_hex") || continue
-        [ "$addr" = "0.0.0.0" ] && continue
-        [ "$addr" = "::" ] && continue
-        _fw_policy_is_loopback "$addr" && continue
-        _fw_policy_is_unicast "$addr" || continue
-        printf '%s %s %s %s\n' "$proto" "$family" "$addr" "$port"
+        _fw_endpoints_normalize_addr "$family" "$addr"
+        nfamily="$_FW_ENDPOINTS_NORM_FAMILY"
+        naddr="$_FW_ENDPOINTS_NORM_ADDR"
+        [ "$naddr" = "0.0.0.0" ] && continue
+        [ "$naddr" = "::" ] && continue
+        _fw_policy_is_loopback "$naddr" && continue
+        _fw_policy_is_unicast "$naddr" || continue
+        printf '%s %s %s %s\n' "$proto" "$nfamily" "$naddr" "$port"
     done <"$file"
 }
 
@@ -228,10 +280,15 @@ _fw_endpoints_discover_gateway() {
         addr=${addr#\[}
         addr=${addr%\]}
         case "$addr" in
-            ::[fF][fF][fF][fF]:*.*) addr=${addr##*:}; family=ipv4 ;;
             *:*) family=ipv6 ;;
             *) family=ipv4 ;;
         esac
+        # ss reports an IPv4 peer of a dual-stack socket as [::ffff:a.b.c.d]:
+        # normalize it with the same function the /proc path uses, so both
+        # collectors emit one canonical tuple per connection.
+        _fw_endpoints_normalize_addr "$family" "$addr"
+        family="$_FW_ENDPOINTS_NORM_FAMILY"
+        addr="$_FW_ENDPOINTS_NORM_ADDR"
         fw_endpoint_validate_tuple "$proto" "$family" "$addr" "$port" || continue
         printf '%s %s %s %s\n' "$proto" "$family" "$addr" "$port"
     done < <(awk -v scope="cgroup:$cgroup" '

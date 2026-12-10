@@ -92,6 +92,31 @@ _fixture_empty_proc() {
     : >"$WORK/proc/net/udp6"
 }
 
+# _fixture_mapped_proc — the CLI owns IPv4 connections that the kernel reports
+# on the v6 tables as IPv4-mapped (::ffff:a.b.c.d) addresses.
+_fixture_mapped_proc() {
+    rm -rf "$WORK/proc"
+    mkdir -p "$WORK/proc/net" "$WORK/proc/1234/fd"
+
+    ln -s /opt/adguardvpn_cli/adguardvpn-cli "$WORK/proc/1234/exe"
+    ln -s 'socket:[4242]' "$WORK/proc/1234/fd/5"
+    ln -s 'socket:[4243]' "$WORK/proc/1234/fd/6"
+
+    : >"$WORK/proc/net/tcp"
+    : >"$WORK/proc/net/udp"
+    {
+        # CLI -> 8.8.8.8:443, stored on tcp6 as ::ffff:8.8.8.8.
+        _net_line 0 00000000000000000000000001000000:9C42 \
+            0000000000000000ffff000008080808:01BB 01 4242
+        # CLI -> 127.0.0.1:443, a mapped loopback peer (never an endpoint).
+        _net_line 1 00000000000000000000000001000000:9C43 \
+            0000000000000000ffff00000100007f:01BB 01 4243
+    } >"$WORK/proc/net/tcp6"
+    # CLI -> 203.0.113.7:8443 over connected UDP, stored as ::ffff:203.0.113.7.
+    _net_line 0 00000000000000000000000001000000:9C44 \
+        0000000000000000ffff0000077100cb:20FB 01 4242 >"$WORK/proc/net/udp6"
+}
+
 _reset_state() {
     rm -rf "$WORK/state"
     unset FW_ENDPOINT_CONTEXT
@@ -119,6 +144,33 @@ test_hex_decodes_ipv6() {
         _ok "proc hex addresses decode little-endian IPv6 words"
     else
         _bad "proc hex addresses decode little-endian IPv6 words (got $out)"
+    fi
+}
+
+test_normalizes_mapped_ipv4() {
+    local bad=0
+    # ::ffff:a.b.c.d is IPv4-mapped and must become plain IPv4 ...
+    _fw_endpoints_normalize_addr ipv6 "::ffff:198.51.100.7"
+    [ "$_FW_ENDPOINTS_NORM_FAMILY" = "ipv4" ] || bad=1
+    [ "$_FW_ENDPOINTS_NORM_ADDR" = "198.51.100.7" ] || bad=1
+    _fw_endpoints_normalize_addr ipv6 "0000:0000:0000:0000:0000:ffff:c633:6407"
+    [ "$_FW_ENDPOINTS_NORM_FAMILY" = "ipv4" ] || bad=1
+    [ "$_FW_ENDPOINTS_NORM_ADDR" = "198.51.100.7" ] || bad=1
+    # ... while a genuine IPv6 address, the IPv4-translated ::ffff:0:0/96
+    # block and a plain IPv4 address are left untouched.
+    _fw_endpoints_normalize_addr ipv6 "2001:db8::1"
+    [ "$_FW_ENDPOINTS_NORM_FAMILY" = "ipv6" ] || bad=1
+    [ "$_FW_ENDPOINTS_NORM_ADDR" = "2001:db8::1" ] || bad=1
+    _fw_endpoints_normalize_addr ipv6 "::ffff:0:198.51.100.7"
+    [ "$_FW_ENDPOINTS_NORM_FAMILY" = "ipv6" ] || bad=1
+    [ "$_FW_ENDPOINTS_NORM_ADDR" = "::ffff:0:198.51.100.7" ] || bad=1
+    _fw_endpoints_normalize_addr ipv4 "203.0.113.9"
+    [ "$_FW_ENDPOINTS_NORM_FAMILY" = "ipv4" ] || bad=1
+    [ "$_FW_ENDPOINTS_NORM_ADDR" = "203.0.113.9" ] || bad=1
+    if [ "$bad" -eq 0 ]; then
+        _ok "one normalizer maps ::ffff:a.b.c.d to IPv4 and leaves everything else"
+    else
+        _bad "one normalizer maps ::ffff:a.b.c.d to IPv4 and leaves everything else"
     fi
 }
 
@@ -165,6 +217,39 @@ test_ignores_loopback_peers() {
         _bad "loopback peers are never treated as VPN endpoints"
     else
         _ok "loopback peers are never treated as VPN endpoints"
+    fi
+}
+
+test_discovers_mapped_ipv4_on_v6_tables() {
+    _fixture_mapped_proc
+    local out
+    out=$(fw_endpoints_discover)
+    if printf '%s\n' "$out" | grep -qx "tcp ipv4 8.8.8.8 443" && \
+       printf '%s\n' "$out" | grep -qx "udp ipv4 203.0.113.7 8443" && \
+       ! printf '%s\n' "$out" | grep -q 'ffff' && \
+       ! printf '%s\n' "$out" | grep -q '127\.0\.0\.1'; then
+        _ok "a mapped IPv4 peer on the v6 tables becomes an IPv4 tuple"
+    else
+        _bad "a mapped IPv4 peer on the v6 tables becomes an IPv4 tuple (got: $out)"
+    fi
+}
+
+test_both_collectors_agree_on_mapped_ipv4() {
+    _fixture_mapped_proc
+    local proc_out ss_out
+    proc_out=$(fw_endpoints_discover | grep '^tcp ipv4 8\.8\.8\.8 443$')
+    ss_out=$(
+        fw_lifecycle_cgroup() { printf '/docker/gateway'; }
+        ss() {
+            printf '%s\n' 'tcp ESTAB 0 0 [::ffff:192.0.2.2]:22003 [::ffff:8.8.8.8]:443 cgroup:/docker/gateway'
+        }
+        _fw_endpoints_discover_gateway
+    ) || true
+    ss_out=$(printf '%s\n' "$ss_out" | grep '^tcp ipv4 8\.8\.8\.8 443$')
+    if [ -n "$proc_out" ] && [ "$proc_out" = "$ss_out" ]; then
+        _ok "the /proc and ss collectors emit the same tuple for a mapped peer"
+    else
+        _bad "the /proc and ss collectors emit the same tuple for a mapped peer (proc=$proc_out ss=$ss_out)"
     fi
 }
 
@@ -442,21 +527,33 @@ test_refresh_switches_endpoint_generation() {
 
 # ---------------------------------------------------------------------------
 
+# test_summary is the EXIT trap.  A trap that only returns does not publish its
+# return value as the script's status, so the harness must exit explicitly: a
+# summary that printed failures and then let the script exit 0 made
+# run_tests.sh report a green gate.  A status the trap entered with is
+# preserved, never overwritten with 0.
 test_summary() {
+    local status=$?
     rm -rf "$WORK"
     echo ""
     echo "firewall_endpoints: ${PASS} passed, ${FAIL} failed"
-    [ "$FAIL" -eq 0 ]
+    if [ "$FAIL" -ne 0 ]; then
+        status=1
+    fi
+    exit "$status"
 }
 
 trap test_summary EXIT
 
 test_hex_decodes_ipv4
 test_hex_decodes_ipv6
+test_normalizes_mapped_ipv4
 test_discovers_cli_tcp_endpoint
 test_discovers_cli_ipv6_endpoint
 test_discovers_cli_udp_endpoint
 test_ignores_loopback_peers
+test_discovers_mapped_ipv4_on_v6_tables
+test_both_collectors_agree_on_mapped_ipv4
 test_ignores_sibling_netns_peers
 test_ignores_listen_sockets
 test_discovery_without_cli_is_empty_success
