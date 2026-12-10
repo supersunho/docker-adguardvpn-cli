@@ -95,26 +95,11 @@ FW_DNS_SOCKS_RESOLVER_PORT=$(_fw_dns_decimal "${FW_DNS_SOCKS_RESOLVER_PORT:-53}"
 _FW_DNS_STARTED=${SECONDS:-0}
 _FW_DNS_LIMIT="$FW_DNS_DEADLINE"
 
-_fw_dns_timeout_bin() {
-    if command -v timeout >/dev/null 2>&1; then
-        command -v timeout
-    elif command -v gtimeout >/dev/null 2>&1; then
-        command -v gtimeout
-    else
-        return 1
-    fi
-}
-
-# Re-exec under a hard wall clock deadline: every protocol step (connect,
-# handshake, upstream exchange) is bounded by this single watchdog.
-if [ "${FW_DNS_TIMEOUT_WRAPPED:-0}" != "1" ]; then
-    _fw_dns_to=$(_fw_dns_timeout_bin) || {
-        _fw_dns_qlog ERROR "timeout(1) is required for bounded DNS resolution"
-        exit 1
-    }
-    export FW_DNS_TIMEOUT_WRAPPED=1
-    exec "$_fw_dns_to" --kill-after=1 "$FW_DNS_DEADLINE" "${BASH:-/bin/bash}" "$0" "$@"
-fi
+# Every deadline in this worker is enforced by its own timer process: a
+# timeout(1) wrapper around the script intercepts the signals sent to it (socat
+# and the tests signal the worker) and its group deadline can stall outright
+# when this shell toggles job control, which left requests running for minutes
+# past their deadline.  Nothing here depends on that tool any more.
 
 umask 077
 _TMP=$(mktemp -d "${TMPDIR:-/tmp}/adguardvpn-dns-query.XXXXXX") || {
@@ -130,9 +115,52 @@ _TMP=$(mktemp -d "${TMPDIR:-/tmp}/adguardvpn-dns-query.XXXXXX") || {
 # watchdog's group signal could no longer reach it.
 _FW_DNS_ATTEMPT_PID=""
 _FW_DNS_WATCHER_PID=""
+_FW_DNS_DEADLINE_PID=""
+
 # 1 from just before a spawn until both spawned pids are recorded, so the
 # cleanup trap can sweep the process tree across the registration window.
 _FW_DNS_ATTEMPT_OPEN=0
+
+# _fw_dns_pgid_of <pid> — process group of one pid, empty when it is gone.
+# shellcheck disable=SC2009 # pgrep cannot report the process group
+_fw_dns_pgid_of() {
+    ps -A -o pid=,pgid= 2>/dev/null | awk -v p="$1" '$1 == p {print $2; exit}'
+}
+
+# _fw_dns_kill_tree <pid> — KILL the process, and its process group only when it
+# really leads one.  The pid kill always runs: a host where job control never
+# took effect gives the child no group of its own, and signalling a group id
+# that is not the child's own could hit an unrelated group.
+_fw_dns_kill_tree() {
+    local pid="$1" pgid
+    [ -n "$pid" ] || return 0
+    # Read the group first: once the leader is gone its pid no longer resolves,
+    # and the group kill would silently skip everything it left behind.
+    pgid=$(_fw_dns_pgid_of "$pid")
+    kill -KILL "$pid" 2>/dev/null || true
+    if [ -n "$pgid" ] && [ "$pgid" = "$pid" ]; then
+        kill -KILL -- "-$pid" 2>/dev/null || true
+    fi
+    return 0
+}
+
+# _fw_dns_descendant_pids — every descendant of this worker.  A blocked reader
+# lives in the worker's own process group, so the deadline timer needs the pids,
+# not just the groups.
+# shellcheck disable=SC2009 # pgrep cannot walk the tree
+_fw_dns_descendant_pids() {
+    ps -A -o pid=,ppid= 2>/dev/null | awk -v me="$$" '
+        { n++; pid[n] = $1; parent[$1] = $2 }
+        END {
+            for (i = 1; i <= n; i++) {
+                q = pid[i]
+                for (d = 0; d < 32 && q != 0; d++) {
+                    if (q == me) { print pid[i]; break }
+                    q = parent[q]
+                }
+            }
+        }'
+}
 
 # _fw_dns_descendant_groups — every process group used by a descendant of this
 # worker, except the worker's own.  A cancellation that lands between a spawn
@@ -167,20 +195,28 @@ _fw_dns_cleanup() {
     trap '' INT TERM HUP
     local g
 
+    if [ -n "$_FW_DNS_DEADLINE_PID" ]; then
+        _fw_dns_kill_tree "$_FW_DNS_DEADLINE_PID"
+        wait "$_FW_DNS_DEADLINE_PID" 2>/dev/null || true
+        _FW_DNS_DEADLINE_PID=""
+    fi
+
     if [ -n "$_FW_DNS_ATTEMPT_PID" ]; then
-        kill -KILL -- "-$_FW_DNS_ATTEMPT_PID" 2>/dev/null || true
+        _fw_dns_kill_tree "$_FW_DNS_ATTEMPT_PID"
     fi
     if [ -n "$_FW_DNS_WATCHER_PID" ]; then
-        kill -KILL -- "-$_FW_DNS_WATCHER_PID" 2>/dev/null || true
+        _fw_dns_kill_tree "$_FW_DNS_WATCHER_PID"
     fi
-    # Spawn/registration boundary: the pid of a child that was just forked may
-    # not be recorded yet, so reap by inspecting the tree instead of trusting the
-    # variables.
-    if [ "$_FW_DNS_ATTEMPT_OPEN" = "1" ]; then
-        for g in $(_fw_dns_descendant_groups); do
-            kill -KILL -- "-$g" 2>/dev/null || true
-        done
-    fi
+    # Whatever the recorded pids and groups missed -- a child forked a moment
+    # before its pid was recorded, or one that never got a group of its own --
+    # still has to go: reap the tree itself, by pid, and then any group it used.
+    for _p in $(_fw_dns_descendant_pids); do
+        [ "$_p" = "$$" ] && continue
+        kill -KILL "$_p" 2>/dev/null || true
+    done
+    for g in $(_fw_dns_descendant_groups); do
+        kill -KILL -- "-$g" 2>/dev/null || true
+    done
 
     if [ -n "$_FW_DNS_ATTEMPT_PID" ]; then
         wait "$_FW_DNS_ATTEMPT_PID" 2>/dev/null || true
@@ -193,6 +229,49 @@ _fw_dns_cleanup() {
     _FW_DNS_ATTEMPT_OPEN=0
     rm -rf "$_TMP"
 }
+
+# The worker owns its deadline: this timer depends on nothing but sleep(1) and
+# kill(1), so the whole-request deadline holds even when a tool around it does
+# not deliver signals.  Step children are already bounded by the parent that
+# spawned them, so they do not arm one.
+if [ -z "${FW_DNS_STEP:-}" ]; then
+    (
+        # This runs in a subshell, so $$ is the worker's pid and the timer's own
+        # pid is only known to the parent; it publishes it right after the fork.
+        _fw_timer_self=""
+        _fw_tries=0
+        while [ -z "$_fw_timer_self" ] && [ "$_fw_tries" -lt 200 ]; do
+            _fw_timer_self=$(cat "$_TMP/deadline.pid" 2>/dev/null) || true
+            if [ -z "$_fw_timer_self" ]; then
+                sleep 0.005 &
+                wait "$!" 2>/dev/null || true
+            fi
+            _fw_tries=$((_fw_tries + 1))
+        done
+
+        sleep "$FW_DNS_DEADLINE" &
+        wait "$!" 2>/dev/null || true
+        # Past the deadline the request is over: release whatever the worker is
+        # blocked on (a reader holding stdin, an attempt in its own group) and
+        # then stop the worker itself, so nothing outlives its deadline.
+        for _p in $(_fw_dns_descendant_pids); do
+            [ "$_p" = "$_fw_timer_self" ] && continue
+            [ "$_p" = "$$" ] && continue
+            kill -KILL "$_p" 2>/dev/null || true
+        done
+        kill -TERM "$$" 2>/dev/null || exit 0
+        # Leave promptly once the worker is gone instead of sleeping out a grace.
+        _fw_dns_ticks=0
+        while [ "$_fw_dns_ticks" -lt 10 ] && kill -0 "$$" 2>/dev/null; do
+            sleep 0.1 &
+            wait "$!" 2>/dev/null || true
+            _fw_dns_ticks=$((_fw_dns_ticks + 1))
+        done
+        kill -KILL "$$" 2>/dev/null || true
+    ) &
+    _FW_DNS_DEADLINE_PID=$!
+    printf '%s' "$_FW_DNS_DEADLINE_PID" >"$_TMP/deadline.pid" 2>/dev/null || true
+fi
 
 trap _fw_dns_cleanup EXIT
 # A watchdog signal must still clean up the attempt group before exiting.
@@ -618,19 +697,30 @@ _fw_dns_route_ok() {
 }
 
 _fw_dns_udp_exchange() {
-    local host="$1" reply="$2" tob="$3" to
-    to=$(_fw_dns_timeout_bin) || return 1
+    local host="$1" reply="$2" tob="$3" pid watcher rc=0
     : >"$reply" 2>/dev/null || true
-    # --foreground keeps the datagram child inside the attempt's process group
-    # instead of giving it a group of its own that the attempt-level kill could
-    # never reach; the child execs dd so the timeout signal lands on the reader
-    # itself and no grandchild is left holding the socket.
-    # shellcheck disable=SC2016 # positional parameters expand in the child shell
-    "$to" --foreground --kill-after=1 "$tob" "${BASH:-/bin/bash}" -c '
-        exec 9<>"/dev/udp/$1/$2" || exit 1
-        cat "$3" >&9 || exit 1
-        exec dd bs=65535 count=1 <&9 of="$4" 2>/dev/null
-    ' _ "$host" "$FW_DNS_UPSTREAM_PORT" "$QUERY" "$reply" || return 1
+
+    # The datagram exchange stays inside this process group: the reader is a
+    # plain child and its bound is a sibling that kills that one pid, so no
+    # timeout(1) process is spawned and no extra process group appears between
+    # the attempt and the socket reader.
+    (
+        exec 9<>"/dev/udp/$host/$FW_DNS_UPSTREAM_PORT" || exit 1
+        cat "$QUERY" >&9 || exit 1
+        exec dd bs=65535 count=1 <&9 of="$reply" 2>/dev/null
+    ) &
+    pid=$!
+    (
+        sleep "$tob" &
+        wait "$!" 2>/dev/null || true
+        kill -KILL "$pid" 2>/dev/null || true
+    ) &
+    watcher=$!
+
+    wait "$pid" 2>/dev/null || rc=$?
+    kill -KILL "$watcher" 2>/dev/null || true
+    wait "$watcher" 2>/dev/null || true
+    [ "$rc" -eq 0 ] || return 1
     [ -s "$reply" ]
 }
 
@@ -734,10 +824,10 @@ _fw_dns_attempt_run() {
         sleep "$budget" &
         wait "$!" 2>/dev/null || true
         if kill -0 "$pid" 2>/dev/null; then
-            kill -TERM -- "-$pid" 2>/dev/null || true
+            kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
             sleep 0.5 &
             wait "$!" 2>/dev/null || true
-            kill -KILL -- "-$pid" 2>/dev/null || true
+            kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
         fi
     ) &
     _FW_DNS_WATCHER_PID=$!
@@ -748,12 +838,12 @@ _fw_dns_attempt_run() {
     wait "$pid" 2>/dev/null || rc=$?
     # Reap before forgetting: clearing these first would leave a window in which
     # a re-entrant cleanup has no group to kill.
-    kill -KILL -- "-$watcher" 2>/dev/null || true
+    _fw_dns_kill_tree "$watcher"
     wait "$watcher" 2>/dev/null || true
     if [ "$rc" -ne 0 ]; then
         # A failed attempt is reaped as a unit: anything it left behind is in
         # its group and dies here.
-        kill -KILL -- "-$pid" 2>/dev/null || true
+        _fw_dns_kill_tree "$pid"
     fi
     _FW_DNS_ATTEMPT_PID=""
     _FW_DNS_WATCHER_PID=""
@@ -1074,11 +1164,11 @@ _fw_dns_doh_query() {
 # ---------------------------------------------------------------------------
 # Internal one-step mode
 # ---------------------------------------------------------------------------
-# The parent runs every resolver attempt in a child process under timeout(1) so
-# a stalled connect or read cannot consume another resolver's budget.  The child
+# The parent runs every resolver attempt in a child process of its own so a
+# stalled connect or read cannot consume another resolver's budget.  The child
 # is this same script with FW_DNS_STEP set: it inherits every helper, needs no
-# exported function definitions, and exits with the attempt's status.  The
-# watchdog re-exec above is skipped because FW_DNS_TIMEOUT_WRAPPED is exported.
+# exported function definitions, and exits with the attempt's status.  It does
+# not arm the whole-request timer; the parent bounds it.
 
 if [ -n "${FW_DNS_STEP:-}" ]; then
     QUERY="${FW_DNS_STEP_QUERY:-}"

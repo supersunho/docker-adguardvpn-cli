@@ -477,11 +477,15 @@ _handler_err_tail() {
 # Platform probes
 # ---------------------------------------------------------------------------
 
-_require_timeout() {
-    if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; then
-        return 0
-    fi
-    _unsupported "$1" "timeout(1) is not installed"
+# The tools this suite really needs: the fixture runs on python3, and the
+# handler reads processes with ps and payloads with dd/od/awk.
+_require_tools() {
+    local missing="" t
+    for t in python3 ps dd od awk mkfifo; do
+        command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
+    done
+    [ -z "$missing" ] && return 0
+    _unsupported "$1" "required tool(s) missing:${missing}"
 }
 
 # The handler writes UDP datagrams from a child process.  Some hosts accept the
@@ -543,7 +547,7 @@ PY
 # handler path.  A finished request must leave none behind.
 # shellcheck disable=SC2009 # pgrep cannot report the process group we need
 _survivors() {
-    ps ax -o pid=,args= 2>/dev/null \
+    ps ax -o pid=,ppid=,pgid=,etime=,args= 2>/dev/null \
         | grep -E "adguardvpn-dns-query\.|firewall-dns-query\.sh" \
         | grep -v grep || true
 }
@@ -1157,7 +1161,7 @@ _reset_case() {
     rm -f "$WORK/reply.bin" "$WORK/handler.err" "$WORK/query.bin" "$WORK/query.tcp"
 }
 
-if _require_timeout "the query handler runs every transport under timeout(1)"; then
+if _require_tools "the query handler and its peers can run on this host"; then
     test_valid_tcp_reply_is_accepted
 test_valid_reply_with_answer_record_is_accepted
 test_valid_udp_reply_is_accepted
