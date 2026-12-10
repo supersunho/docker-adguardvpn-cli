@@ -407,11 +407,20 @@ test_render_has_no_bare_established_accept() {
 
 # ---------------------------------------------------------------------------
 
+# test_summary is the EXIT trap.  A trap that only returns does not publish its
+# return value as the script's status, so the harness must exit explicitly: a
+# summary that printed failures and then let the script exit 0 made
+# run_tests.sh report a green gate.  A status the trap entered with is
+# preserved, never overwritten with 0.
 test_summary() {
+    local status=$?
     rm -rf "$HOME"
     echo ""
     echo "firewall_security: ${PASS} passed, ${FAIL} failed"
-    [ "$FAIL" -eq 0 ]
+    if [ "$FAIL" -ne 0 ]; then
+        status=1
+    fi
+    exit "$status"
 }
 
 trap test_summary EXIT

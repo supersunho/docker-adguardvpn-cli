@@ -53,6 +53,40 @@ run_shellcheck() {
 
 # --- Unit tests -------------------------------------------------------------
 
+# run_test_file <path> <name> — run one test file, keep all of its output and
+# return its real exit status.  The previous `bash file | tail -5` both dropped
+# the exit status (the pipeline status came from tail) and cut the FAIL lines a
+# gate log needs to diagnose the failure.
+run_test_file() {
+    local test_file="$1" test_name="$2" log rc=0 skips=0
+    log="$(mktemp "${TEST_LOG_DIR:-${TMPDIR:-/tmp}}/adguardvpn-${test_name}.XXXXXX")" || {
+        echo "  ERROR: cannot create a log file for ${test_name}"
+        return 1
+    }
+
+    bash "$test_file" >"$log" 2>&1 || rc=$?
+
+    skips=$(grep -cE '^[[:space:]]*SKIP:' "$log" 2>/dev/null || true)
+    skips="${skips:-0}"
+
+    if [ "$rc" -eq 0 ]; then
+        # An explicit SKIP is not a pass: keep the reason in the gate log.
+        grep -E '^[[:space:]]*SKIP:' "$log" | sed 's/^/    /' || true
+        tail -n 3 "$log" | sed 's/^/    /'
+        rm -f "$log"
+        [ "$skips" -eq 0 ] || echo "  SKIP: ${test_name} (${skips} case(s) skipped)"
+        return 0
+    fi
+
+    echo "  exit status: ${rc}"
+    # Print everything: the gate log must keep the FAIL lines and their detail.
+    sed 's/^/    /' "$log"
+    echo "  --- failing cases: ${test_name} ---"
+    grep -E '^[[:space:]]*(FAIL|SKIP):' "$log" | sed 's/^[[:space:]]*/    /' || true
+    echo "  --- full output kept in ${log} ---"
+    return "$rc"
+}
+
 run_unit_tests() {
     echo "[TEST] Running unit tests (shunit2)..."
     local errors=0
@@ -62,7 +96,7 @@ run_unit_tests() {
         test_name="$(basename "$test_file")"
         echo "  Running: ${test_name}..."
 
-        if bash "$test_file" 2>&1 | tail -5; then
+        if run_test_file "$test_file" "$test_name"; then
             echo "  PASS: ${test_name}"
         else
             echo "  FAIL: ${test_name}"
