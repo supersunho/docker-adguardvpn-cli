@@ -162,11 +162,9 @@ test_compose_contract_unchanged() {
     local bad=""
     grep -q 'NET_ADMIN' "$c" || bad="$bad NET_ADMIN"
     grep -q '/dev/net/tun' "$c" || bad="$bad tun"
-    grep -q '127.0.0.1:1080:1080' "$c" || bad="$bad socks-port"
-    grep -q '127.0.0.1:6089:6089' "$c" || bad="$bad api-port"
     grep -q './data:/home/appuser/.local/share/adguardvpn-cli' "$c" || bad="$bad data-volume"
     if [ -z "$bad" ]; then
-        _ok "compose contract unchanged (NET_ADMIN, tun, loopback ports, data volume)"
+        _ok "compose contract unchanged (NET_ADMIN, tun, data volume)"
     else
         _bad "compose contract changed:$bad"
     fi
@@ -181,12 +179,75 @@ test_no_host_network_or_privileged() {
     fi
 }
 
+# The gateway publishes no port: the SOCKS listener binds to the container's
+# loopback (a Docker publish forwards to the bridge address, which never
+# answers it) and 6089 is not a listener at all.  A workload in the shared
+# namespace uses socks5h://127.0.0.1:1080 directly.  If a mapping is ever
+# added, it must stay on loopback.
+#
+# The two helpers are duplicated from tests/test_docker_permissions.sh on
+# purpose: every harness in tests/ is standalone.
+_compose_port_entries() {
+    awk '
+        /^[[:space:]]*ports:[[:space:]]*$/ { in_ports = 1; next }
+        in_ports {
+            if ($0 ~ /^[[:space:]]*-[[:space:]]/) { print; next }
+            if ($0 ~ /^[[:space:]]*(#.*)?$/) { next }
+            in_ports = 0
+        }
+    ' "$1"
+}
+
+_publish_binds_loopback() {
+    local entry="$1" host=""
+
+    entry="${entry#"${entry%%[![:space:]]*}"}"   # left trim
+    entry="${entry#-}"                           # drop the list dash
+    entry="${entry#"${entry%%[![:space:]]*}"}"   # left trim after the dash
+    entry="${entry%%#*}"                         # drop a trailing comment
+    entry="${entry%"${entry##*[![:space:]]}"}"   # right trim
+    entry="${entry#\"}"; entry="${entry%\"}"
+    entry="${entry#\'}"; entry="${entry%\'}"
+    entry="${entry%%/*}"                         # drop a /tcp or /udp suffix
+
+    case "$entry" in
+        *:*:*) host="${entry%:*:*}" ;;
+        *) return 1 ;;                           # a lone port -> bound to 0.0.0.0
+    esac
+    if [[ "$entry" =~ ^[0-9]+:[0-9]+$ ]]; then
+        return 1                                 # no host IP -> 0.0.0.0
+    fi
+    case "$host" in
+        127.0.0.1|::1|'[::1]') return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 test_ports_stay_loopback() {
     local c="${PROJECT_DIR}/docker-compose.yml"
-    if ! grep -qE 'ports:\s*$' -A3 "$c" | grep -qE '^\s*-\s*"?(0\.0\.0\.0|[0-9.]+):(1080|6089)'; then
-        _ok "SOCKS and API ports stay bound to loopback"
+    local entries entry bad=""
+
+    entries="$(_compose_port_entries "$c")"
+
+    if [ -z "$entries" ]; then
+        if grep -qE '^[[:space:]]*ports:' "$c"; then
+            _bad "compose has a ports key this scan cannot read (one block entry per line)"
+        else
+            _ok "compose publishes no port (loopback SOCKS stays in the shared namespace)"
+        fi
+        return 0
+    fi
+
+    while IFS= read -r entry; do
+        if ! _publish_binds_loopback "$entry"; then
+            bad="${bad}${entry#"${entry%%[![:space:]]*}"} "
+        fi
+    done <<<"$entries"
+
+    if [ -z "$bad" ]; then
+        _ok "every published port stays on loopback"
     else
-        _bad "SOCKS and API ports stay bound to loopback"
+        _bad "compose publishes a non-loopback port:${bad}"
     fi
 }
 
@@ -205,10 +266,19 @@ test_required_image_dependencies() {
 
 # ---------------------------------------------------------------------------
 
+# test_summary is the EXIT trap.  A trap that only returns does not publish its
+# return value as the script's status, so the harness must exit explicitly: a
+# summary that printed failures and then let the script exit 0 made
+# run_tests.sh report a green gate.  A status the trap entered with is
+# preserved, never overwritten with 0.
 test_summary() {
+    local status=$?
     echo ""
     echo "firewall_compat: ${PASS} passed, ${FAIL} failed"
-    [ "$FAIL" -eq 0 ]
+    if [ "$FAIL" -ne 0 ]; then
+        status=1
+    fi
+    exit "$status"
 }
 
 trap test_summary EXIT

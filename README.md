@@ -111,7 +111,7 @@ After `ADGUARD_AUTH_RESET_AFTER_FAILURES` failed login runs (default 3), the wra
 
 ## How to use
 
-Set `ADGUARD_CONNECTION_TYPE` in `.env` to choose the gateway mode. For SOCKS, configure the application to use `socks5h://127.0.0.1:1080` from the shared namespace. A plain SOCKS deployment can omit `/dev/net/tun`. The preventive firewall and persistent identity still require `NET_ADMIN`.
+Set `ADGUARD_CONNECTION_TYPE` in `.env` to choose the gateway mode. For SOCKS, configure the application to use `socks5h://127.0.0.1:1080` from the shared namespace. Host access is opt-in: publish the port yourself only after setting `ADGUARD_SOCKS5_HOST` to a non-loopback address with `ADGUARD_SOCKS5_USERNAME` and `ADGUARD_SOCKS5_PASSWORD` ([Published ports](#security-considerations)). A plain SOCKS deployment can omit `/dev/net/tun`. The preventive firewall and persistent identity still require `NET_ADMIN`.
 
 <p align="center">
 <picture>
@@ -439,7 +439,7 @@ For authenticated SOCKS, use a credential-aware client. For direct egress, DNS, 
 ## Security Considerations
 
 - **Gateway privileges.** The image grants `appuser` `NOPASSWD:ALL` for container setup and firewall administration. Keep applications in separate containers.
-- **Published ports.** Compose binds SOCKS5 (`1080`) and the internal API/DNS port (`6089`) to the host's loopback address. Keep `6089` private. Before exposing SOCKS, configure authentication and firewall restrictions.
+- **Published ports.** Compose publishes no ports. The SOCKS5 listener binds to the gateway's loopback (`127.0.0.1:1080`) only, so it answers a workload that shares the gateway's network namespace (`--network container:<gateway>`), not a host connection: a Docker port publish forwards to the container's bridge address, which a loopback listener never accepts. Host access is opt-in — set `ADGUARD_SOCKS5_HOST` to a non-loopback address, set `ADGUARD_SOCKS5_USERNAME` and `ADGUARD_SOCKS5_PASSWORD` (the CLI requires credentials off localhost), publish the port, and restrict it with a firewall rule. There is no internal API/DNS listener on `6089`; the image never binds that port.
 - **Image builds.** The Dockerfile verifies the installer against the upstream GitHub release asset digest and logs the installed binary's SHA-256. Keep `.dockerignore` in place to exclude local environment files from the build context.
 
 <details>

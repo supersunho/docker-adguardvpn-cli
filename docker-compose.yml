@@ -17,9 +17,14 @@ services:
             - NET_ADMIN
         devices:
             - /dev/net/tun
-        ports:
-            - "127.0.0.1:1080:1080"          # SOCKS5 proxy (when CONNECTION_TYPE=SOCKS)
-            - "127.0.0.1:6089:6089"          # AdGuard internal API / DNS proxy
+        # No ports are published. The SOCKS listener binds to this container's
+        # loopback, so only a workload that shares this network namespace
+        # (--network container:adguard-vpn-cli) reaches socks5h://127.0.0.1:1080.
+        # A Docker port publish forwards to the bridge address, which a loopback
+        # listener never answers. For host access, set ADGUARD_SOCKS5_HOST to a
+        # non-loopback address together with ADGUARD_SOCKS5_USERNAME and
+        # ADGUARD_SOCKS5_PASSWORD (the CLI requires auth off localhost), then
+        # publish the port here.
         deploy:
             resources:
                 limits:
