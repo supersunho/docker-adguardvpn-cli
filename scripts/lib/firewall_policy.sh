@@ -108,13 +108,18 @@ fw_policy_error_count() {
 # Field helpers
 # ---------------------------------------------------------------------------
 
-# _fw_policy_field <rule> <key> [destination] — optionally write to a caller variable.
+# _fw_policy_field <rule> <key> [destination] — optionally write to a caller
+# variable.  The rule is split by the shell, never glob-expanded: a field value
+# is data even when it contains '*' or '?', so the fields a caller reads are the
+# fields that were actually written, independent of the working directory.
 _fw_policy_field() {
-    local rule="$1" key="$2" field_destination="${3:-}" token
+    local rule="$1" key="$2" field_destination="${3:-}" token IFS=$' \t\n'
+    local -a tokens=()
+    read -r -a tokens <<<"$rule" || true
     if [ -n "$field_destination" ]; then
         printf -v "$field_destination" '%s' ''
     fi
-    for token in $rule; do
+    for token in "${tokens[@]}"; do
         case "$token" in
             "$key"=*)
                 if [ -n "$field_destination" ]; then
@@ -130,8 +135,10 @@ _fw_policy_field() {
 }
 
 _fw_policy_has_field() {
-    local rule="$1" key="$2" token
-    for token in $rule; do
+    local rule="$1" key="$2" token IFS=$' \t\n'
+    local -a tokens=()
+    read -r -a tokens <<<"$rule" || true
+    for token in "${tokens[@]}"; do
         case "$token" in
             "$key"=*) return 0 ;;
         esac
@@ -152,22 +159,46 @@ _fw_policy_is_port() {
     [ "$v" -ge 1 ] && [ "$v" -le 65535 ]
 }
 
-# _fw_policy_split <csv> — print each element on its own line.
+# _fw_policy_split <csv> — print each element on its own line.  Splitting is
+# done with `read -a`, not unquoted expansion, so an element is never treated
+# as a glob pattern.
 _fw_policy_split() {
-    local csv="$1" out
-    local IFS=','
-    for out in $csv; do
+    local csv="$1" out IFS=','
+    local -a items=()
+    read -r -a items <<<"$csv" || true
+    for out in "${items[@]}"; do
         printf '%s\n' "$out"
     done
 }
 
+# _fw_policy_check_list <id> <key> <csv> — reject an empty list and empty
+# elements.  Word splitting drops a trailing empty field, so the shape is
+# checked on the raw text too; otherwise "dst=" or "dst=10.0.0.0/8," would
+# validate and only fail later as `ip daddr { }` / `{ a, }` at apply time.
+_fw_policy_check_list() {
+    local id="$1" key="$2" csv="$3"
+    [ -n "$csv" ] || {
+        fw_policy_error "SYNTAX_LIST" "$id" "empty $key"
+        return 1
+    }
+    case "$csv" in
+        ,*|*,|*,,*)
+            fw_policy_error "SYNTAX_LIST" "$id" "empty item in $key"
+            return 1
+            ;;
+    esac
+    return 0
+}
+
 # _fw_policy_csv_to_set <csv> — print the elements as a comma separated nft
 # set literal.  Commas are the unambiguous separator accepted by every nft
-# version; whitespace-only separation is rejected by some parsers.
+# version; whitespace-only separation is rejected by some parsers.  Elements
+# are split with `read -a`, so a value is never glob-expanded into a path.
 _fw_policy_csv_to_set() {
-    local csv="$1" item out=""
-    local IFS=','
-    for item in $csv; do
+    local csv="$1" item out="" IFS=','
+    local -a items=()
+    read -r -a items <<<"$csv" || true
+    for item in "${items[@]}"; do
         out="${out:+$out, }$item"
     done
     printf '%s' "$out"
@@ -329,35 +360,56 @@ _fw_policy_parse_cidr() {
     return 0
 }
 
-# _fw_policy_is_lan_cidr <cidr> — RFC1918 / ULA only.
+# _fw_policy_is_rfc1918_range <start> <end> — true when both bounds of a CIDR
+# are inside the same RFC 1918 block.  Testing the start address alone accepts
+# a supernet that reaches public space: 192.168.0.0/13 starts at 192.168.0.0
+# but ends at 192.175.255.255.  Each block is one contiguous range, so
+# "start >= block start and end <= block end" is exactly "both in the block".
+_fw_policy_is_rfc1918_range() {
+    local start="$1" end="$2"
+    # 10.0.0.0/8
+    if [ "$start" -ge "$(( 10 << 24 ))" ] && \
+       [ "$end" -le "$(( (10 << 24) | 0xFFFFFF ))" ]; then
+        return 0
+    fi
+    # 172.16.0.0/12
+    if [ "$start" -ge "$(( 172 << 24 | 16 << 16 ))" ] && \
+       [ "$end" -le "$(( 172 << 24 | 31 << 16 | 0xFFFF ))" ]; then
+        return 0
+    fi
+    # 192.168.0.0/16
+    if [ "$start" -ge "$(( 192 << 24 | 168 << 16 ))" ] && \
+       [ "$end" -le "$(( 192 << 24 | 168 << 16 | 0xFFFF ))" ]; then
+        return 0
+    fi
+    return 1
+}
+
+# _fw_policy_is_ula_range <start-words> <end-words> — fc00::/7 membership for
+# both bounds.  ULA is one contiguous block, so the first 7 bits decide it; a
+# prefix that starts inside and ends outside (fc00::/6 ends at ffff:...) is not
+# ULA even though its first address is.
+_fw_policy_is_ula_range() {
+    local start="$1" end="$2" sw ew
+    sw=$(( ${start%% *} ))
+    ew=$(( ${end%% *} ))
+    [ $(( sw & 0xfe00 )) -eq $(( 0xfc00 )) ] && \
+        [ $(( ew & 0xfe00 )) -eq $(( 0xfc00 )) ]
+}
+
+# _fw_policy_is_lan_cidr <cidr> — RFC1918 / ULA only, start and end together.
 _fw_policy_is_lan_cidr() {
     local cidr="$1"
     _fw_policy_parse_cidr "$cidr" || return 1
     case "$_FW_CIDR_FAMILY" in
         ipv4)
             # IPv4 start/end are already stored as 32 bit integers.
-            local sval="$_FW_CIDR_START"
-            if [ "$sval" -ge "$((10 << 24))" ] && [ "$sval" -le "$(((10 << 24) + 0xFFFFFF))" ]; then
-                return 0
-            fi
-            if [ "$sval" -ge "$((172 << 24 | 16 << 16))" ] && \
-               [ "$sval" -le "$((172 << 24 | 31 << 16 | 0xFFFF))" ]; then
-                return 0
-            fi
-            if [ "$sval" -ge "$((192 << 24 | 168 << 16))" ] && \
-               [ "$sval" -le "$((192 << 24 | 168 << 16 | 0xFFFF))" ]; then
-                return 0
-            fi
-            return 1
+            _fw_policy_is_rfc1918_range "$_FW_CIDR_START" "$_FW_CIDR_END"
+            return
             ;;
         ipv6)
-            # fc00::/7  ->  first word & 0xfe00 == 0xfc00
-            local w
-            w=$(( ${_FW_CIDR_START%% *} ))
-            if [ $(( w & 0xfe00 )) -eq $(( 0xfc00 )) ]; then
-                return 0
-            fi
-            return 1
+            _fw_policy_is_ula_range "$_FW_CIDR_START" "$_FW_CIDR_END"
+            return
             ;;
     esac
     return 1
@@ -422,13 +474,38 @@ _fw_policy_is_unicast() {
 fw_policy_check_syntax() {
     local rule="$1"
     local key token
-    local -a keys=()
+    local IFS=$' \t\n'
+    local -a tokens=() keys=()
 
-    for token in $rule; do
+    # Split the rule exactly once, by the shell only.  Pathname expansion must
+    # never apply: `dst=*` would otherwise expand against the caller's working
+    # directory, so validation and rendering could disagree about the fields.
+    read -r -a tokens <<<"$rule" || true
+
+    for token in "${tokens[@]}"; do
         case "$token" in
-            *=*) keys+=("${token%%=*}") ;;
+            *=*)
+                key="${token%%=*}"
+                [ -n "$key" ] || {
+                    fw_policy_error "SYNTAX_TOKEN" "-" "unexpected token $token"
+                    return 1
+                }
+                keys+=("$key")
+                ;;
             *) fw_policy_error "SYNTAX_TOKEN" "-" "unexpected token $token"; return 1 ;;
         esac
+    done
+
+    # A repeated key is ambiguous.  First-wins extraction would silently pin a
+    # value the author did not necessarily choose, so it is rejected instead of
+    # being resolved by field order.
+    local -A seen=()
+    for key in "${keys[@]}"; do
+        if [ -n "${seen[$key]:-}" ]; then
+            fw_policy_error "SYNTAX_DUPLICATE_KEY" "-" "duplicate key $key"
+            return 1
+        fi
+        seen[$key]=1
     done
 
     local required="id class proto family dst ports iface identity stage guard conntrack"
@@ -460,11 +537,13 @@ fw_policy_check_syntax() {
     _fw_policy_field "$rule" guard guard
     _fw_policy_field "$rule" conntrack conntrack
 
-    case "$id" in
-        [a-z]*) ;;
-        *) fw_policy_error "SYNTAX_ID" "$id" "bad id"; return 1 ;;
-    esac
-    [ "${#id}" -le 64 ] || { fw_policy_error "SYNTAX_ID" "$id" "id too long"; return 1; }
+    # The id is interpolated into the nft rule comment (allow:<id>:<class>).
+    # Only a closed slug may be rendered: a quote or semicolon in the id would
+    # escape the comment and append attacker-chosen statements to the batch.
+    # The pattern also bounds the length to 64 characters.
+    [[ $id =~ ^[a-z][a-z0-9._-]{0,63}$ ]] || {
+        fw_policy_error "SYNTAX_ID" "$id" "bad id"; return 1
+    }
     case "$proto" in
         tcp|udp|icmp|icmpv6) ;;
         *) fw_policy_error "SYNTAX_PROTO" "$id" "bad proto"; return 1 ;;
@@ -487,9 +566,9 @@ fw_policy_check_syntax() {
     esac
 
     if [ "$dst" != "any" ]; then
-        local addr
+        _fw_policy_check_list "$id" dst "$dst" || return 1
+        local addr af
         while IFS= read -r addr; do
-            [ -n "$addr" ] || continue
             # class=lan carries CIDR prefixes; every other class carries
             # plain addresses.  The semantic gate enforces the stricter
             # per-class destination contract.
@@ -497,46 +576,64 @@ fw_policy_check_syntax() {
                 _fw_policy_parse_cidr "$addr" >/dev/null || {
                     fw_policy_error "SYNTAX_DST" "$id" "bad CIDR $addr"; return 1
                 }
+                [ "$_FW_CIDR_FAMILY" = "$family" ] || {
+                    fw_policy_error "SYNTAX_FAMILY" "$id" \
+                        "dst $addr is $_FW_CIDR_FAMILY, rule family is $family"
+                    return 1
+                }
                 continue
             fi
             case "$addr" in
-                *.*)
+                *:*) af="ipv6" ;;
+                *) af="ipv4" ;;
+            esac
+            case "$af" in
+                ipv4)
                     _fw_policy_v4_to_int "$addr" >/dev/null || {
                         fw_policy_error "SYNTAX_DST" "$id" "bad IPv4 $addr"; return 1
                     }
                     ;;
-                *:*)
+                *)
                     _fw_policy_v6_to_words "$addr" >/dev/null || {
                         fw_policy_error "SYNTAX_DST" "$id" "bad IPv6 $addr"; return 1
                     }
                     ;;
-                *) fw_policy_error "SYNTAX_DST" "$id" "bad address $addr"; return 1 ;;
             esac
+            # A destination of the other family would render as `ip daddr`
+            # around an IPv6 literal (or the reverse) and fail only at apply
+            # time, after the policy was accepted.
+            [ "$af" = "$family" ] || {
+                fw_policy_error "SYNTAX_FAMILY" "$id" \
+                    "dst $addr is $af, rule family is $family"
+                return 1
+            }
         done < <(_fw_policy_split "$dst")
     fi
 
     if [ "$ports" != "any" ]; then
+        _fw_policy_check_list "$id" ports "$ports" || return 1
         local p
         while IFS= read -r p; do
-            [ -n "$p" ] || continue
             _fw_policy_is_port "$p" || {
                 fw_policy_error "SYNTAX_PORTS" "$id" "bad port $p"; return 1
             }
         done < <(_fw_policy_split "$ports")
     fi
 
-    if [ "$proto" = "icmp" ] || [ "$proto" = "icmpv6" ]; then
-        local types
-        _fw_policy_field "$rule" icmp_types types || {
-            fw_policy_error "SYNTAX_ICMP_TYPES" "$id" "icmp_types required"; return 1
-        }
-        local t
-        while IFS= read -r t; do
-            [ -n "$t" ] || continue
-            _fw_policy_is_uint "$t" || {
-                fw_policy_error "SYNTAX_ICMP_TYPES" "$id" "bad type $t"; return 1
-            }
-        done < <(_fw_policy_split "$types")
+    if _fw_policy_has_field "$rule" icmp_types; then
+        local types t
+        _fw_policy_field "$rule" icmp_types types
+        _fw_policy_check_list "$id" icmp_types "$types" || return 1
+        if [ "$proto" = "icmp" ] || [ "$proto" = "icmpv6" ]; then
+            while IFS= read -r t; do
+                _fw_policy_is_uint "$t" || {
+                    fw_policy_error "SYNTAX_ICMP_TYPES" "$id" "bad type $t"; return 1
+                }
+            done < <(_fw_policy_split "$types")
+        fi
+    elif [ "$proto" = "icmp" ] || [ "$proto" = "icmpv6" ]; then
+        fw_policy_error "SYNTAX_ICMP_TYPES" "$id" "icmp_types required"
+        return 1
     fi
 
     return 0
@@ -810,8 +907,10 @@ _fw_policy_normalize_list() {
 # _fw_policy_canonical_rule <rule> — reorder the set-like fields (dst, ports,
 # icmp_types) while preserving the field and rule order that carries meaning.
 _fw_policy_canonical_rule() {
-    local rule="$1" cout="" token key value first=1
-    for token in $rule; do
+    local rule="$1" cout="" token key value first=1 IFS=$' \t\n'
+    local -a tokens=()
+    read -r -a tokens <<<"$rule" || true
+    for token in "${tokens[@]}"; do
         key="${token%%=*}"
         value="${token#*=}"
         case "$key" in
@@ -871,6 +970,11 @@ _fw_policy_render_rule() {
     identity=$(_fw_policy_field "$rule" identity)
     guard=$(_fw_policy_field "$rule" guard)
     conntrack=$(_fw_policy_field "$rule" conntrack)
+
+    # The id is written into the nft comment below.  Re-checking it here means
+    # an unvalidated batch can never close the comment quote and inject batch
+    # statements; the rule renders nothing and the caller fails closed.
+    [[ $rid =~ ^[a-z][a-z0-9._-]{0,63}$ ]] || return 1
 
     # The family discriminator is mandatory: `inet` rules otherwise match both
     # address families, so a "family=ipv4" accept with dst=any would silently
@@ -984,7 +1088,7 @@ fw_policy_render() {
             nat_rules+=("$rule")
             continue
         fi
-        _fw_policy_render_rule "$rule"
+        _fw_policy_render_rule "$rule" || return 1
     done <<<"$batch"
     printf '    }\n'
 

@@ -56,6 +56,28 @@ _rejected() {
     return 0
 }
 
+# _syntax_rejected <rule> — true when the rule fails the syntax gate.
+_syntax_rejected() {
+    fw_policy_reset_errors
+    fw_policy_check_syntax "$1" >/dev/null 2>&1 && return 1
+    return 0
+}
+
+# _tunnel_rule_with <key>=<value> ... — override fields of the minimal rule.
+_tunnel_rule_with() {
+    local base field
+    base="$(_tunnel_rule)"
+    for field in "$@"; do
+        base=$(printf '%s\n' "$base" | sed -E "s/(^| )${field%%=*}=[^ ]*/\1$field/")
+    done
+    printf '%s' "$base"
+}
+
+# _lan_rule <cidr> [family] — a valid approved LAN exception for that CIDR.
+_lan_rule() {
+    printf '%s' "id=lan-v4 class=lan proto=tcp family=${2:-ipv4} dst=$1 ports=any iface=control identity=workload stage=PROTECTED guard=config-approved conntrack=none approved=true"
+}
+
 # ---------------------------------------------------------------------------
 # Syntax gate
 # ---------------------------------------------------------------------------
@@ -106,6 +128,114 @@ test_syntax_requires_icmp_types() {
         _bad "syntax requires icmp_types for icmpv6"
     else
         _ok "syntax requires icmp_types for icmpv6"
+    fi
+}
+
+test_syntax_rejects_duplicate_key() {
+    fw_policy_reset_errors
+    if fw_policy_check_syntax "$(_tunnel_rule) id=second" >/dev/null 2>&1; then
+        _bad "syntax rejects a repeated key instead of pinning the first value"
+    elif fw_policy_errors | grep -q '^SYNTAX_DUPLICATE_KEY|'; then
+        _ok "syntax rejects a repeated key instead of pinning the first value"
+    else
+        _bad "syntax rejects a repeated key with SYNTAX_DUPLICATE_KEY"
+    fi
+}
+
+test_syntax_rejects_empty_list() {
+    local bad=0
+    _syntax_rejected "$(_tunnel_rule_with dst=)" || bad=1
+    _syntax_rejected "$(_tunnel_rule_with ports=)" || bad=1
+    _syntax_rejected "$(_tunnel_rule_with proto=icmp) icmp_types=" || bad=1
+    if [ "$bad" -eq 0 ]; then
+        _ok "syntax rejects an empty list value (dst, ports, icmp_types)"
+    else
+        _bad "syntax rejects an empty list value (dst, ports, icmp_types)"
+    fi
+}
+
+test_syntax_rejects_empty_list_item() {
+    local bad=0
+    _syntax_rejected "$(_tunnel_rule_with dst=203.0.113.10,)" || bad=1
+    _syntax_rejected "$(_tunnel_rule_with dst=,203.0.113.10)" || bad=1
+    _syntax_rejected "$(_tunnel_rule_with ports=443,,8443)" || bad=1
+    if [ "$bad" -eq 0 ]; then
+        _ok "syntax rejects an empty element inside a list"
+    else
+        _bad "syntax rejects an empty element inside a list"
+    fi
+}
+
+test_syntax_rejects_family_mismatch() {
+    local bad=0
+    _syntax_rejected "$(_tunnel_rule_with dst=2001:db8::1)" || bad=1
+    _syntax_rejected "$(_tunnel_rule_with family=ipv6 dst=203.0.113.10)" || bad=1
+    _syntax_rejected "$(_lan_rule 10.0.0.0/8 ipv6)" || bad=1
+    _syntax_rejected "$(_lan_rule fd00::/8 ipv4)" || bad=1
+    if [ "$bad" -eq 0 ]; then
+        _ok "syntax rejects a destination whose family differs from the rule"
+    else
+        _bad "syntax rejects a destination whose family differs from the rule"
+    fi
+}
+
+test_syntax_rejects_non_slug_id() {
+    local bad=0 id body long
+    body=$(_tunnel_rule | sed 's/^id=[^ ]* //')
+    for id in 'x"' 'x;y' 'x}y' 'x/y' 'x$(id)' 'Xy' '0123'; do
+        _syntax_rejected "id=$id $body" || bad=1
+    done
+    # The comment payload is length-bounded as well.
+    long="a$(printf 'b%.0s' {1..64})"
+    _syntax_rejected "id=$long $body" || bad=1
+    if [ "$bad" -eq 0 ]; then
+        _ok "syntax enforces the full id slug and cannot inject an nft comment"
+    else
+        _bad "syntax enforces the full id slug and cannot inject an nft comment"
+    fi
+}
+
+test_syntax_accepts_slug_id() {
+    local bad=0 id body
+    body=$(_tunnel_rule | sed 's/^id=[^ ]* //')
+    for id in a a1 tun-v4 dns.local_1 'z9._-'; do
+        _syntax_rejected "id=$id $body" && {
+            bad=1
+            printf '    rejected id=%s\n' "$id"
+        }
+    done
+    if [ "$bad" -eq 0 ]; then
+        _ok "syntax accepts the documented id slug alphabet"
+    else
+        _bad "syntax accepts the documented id slug alphabet"
+    fi
+}
+
+test_render_refuses_unvalidated_id() {
+    local body rule out rc=0
+    body=$(_tunnel_rule | sed 's/^id=[^ ]* //')
+    rule="id=a\";accept;# $body"
+    out=$(fw_policy_render adguardvpn_fw output "$rule" false) || rc=$?
+    if [ "$rc" -ne 0 ] && ! printf '%s\n' "$out" | grep -q 'comment "'; then
+        _ok "render refuses an unvalidated id instead of writing it into the comment"
+    else
+        _bad "render refuses an unvalidated id instead of writing it into the comment"
+    fi
+}
+
+test_tokenization_is_not_glob_expanded() {
+    local dir rule field bad=0
+    dir=$(mktemp -d)
+    : >"$dir/dst=203.0.113.99"
+    rule="$(_tunnel_rule_with 'dst=*')"
+    field=$(cd "$dir" && _fw_policy_field "$rule" dst) || bad=1
+    (cd "$dir" && _syntax_rejected "$rule") || bad=1
+    rm -rf "$dir"
+    [ "$field" = '*' ] || bad=1
+    if [ "$bad" -eq 0 ]; then
+        _ok "rule parsing never glob-expands a value against the working directory"
+    else
+        _bad "rule parsing never glob-expands a value against the working directory (field=$field)"
     fi
 }
 
@@ -590,12 +720,86 @@ test_loopback_detection() {
     fi
 }
 
+test_cidr_lan_rejects_crossing_supernet() {
+    local bad=0 cidr
+    # Each prefix starts inside an RFC1918/ULA block but ends outside it, so a
+    # check on the start address alone (the previous behaviour) accepted them
+    # and the whole range became an allowed control-interface destination:
+    #   192.168.0.0/13 -> 192.168.0.0-192.175.255.255
+    #   192.168.0.0/15 -> 192.168.0.0-192.169.255.255
+    #   10.0.0.0/7     -> 10.0.0.0-11.255.255.255
+    #   fc00::/6       -> fc00::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+    for cidr in 192.168.0.0/13 192.168.0.0/15 10.0.0.0/7 fc00::/6; do
+        if _fw_policy_is_lan_cidr "$cidr" >/dev/null 2>&1; then
+            bad=1
+            printf '    accepted %s\n' "$cidr"
+        fi
+    done
+    if [ "$bad" -eq 0 ]; then
+        _ok "LAN CIDR rejects a prefix whose end leaves the RFC1918/ULA block"
+    else
+        _bad "LAN CIDR rejects a prefix whose end leaves the RFC1918/ULA block"
+    fi
+}
+
+test_cidr_lan_accepts_block_bounded_prefix() {
+    local bad=0 cidr
+    # The exact requirement set, with the block definitions in the code:
+    # RFC1918 10/8, 172.16/12, 192.168/16 and ULA fc00::/7.
+    for cidr in 10.0.0.0/8 10.1.0.0/16 172.16.0.0/12 172.31.0.0/16 \
+                192.168.0.0/16 192.168.1.0/24 fd00::/8 fc00::/8; do
+        _fw_policy_is_lan_cidr "$cidr" || {
+            bad=1
+            printf '    rejected %s\n' "$cidr"
+        }
+    done
+    if [ "$bad" -eq 0 ]; then
+        _ok "LAN CIDR accepts prefixes bounded by one RFC1918/ULA block"
+    else
+        _bad "LAN CIDR accepts prefixes bounded by one RFC1918/ULA block"
+    fi
+}
+
+test_cidr_lan_rejects_malformed_network() {
+    local bad=0 cidr
+    # 172.16.0.0/11 and fd00::/7 carry host bits (their networks are 172.0.0.0
+    # and fc00::), so the parser refuses them before the LAN block check runs.
+    for cidr in 172.16.0.0/11 fd00::/7; do
+        if _fw_policy_is_lan_cidr "$cidr" >/dev/null 2>&1; then
+            bad=1
+            printf '    accepted %s\n' "$cidr"
+        fi
+    done
+    if [ "$bad" -eq 0 ]; then
+        _ok "LAN CIDR rejects host-bit prefixes (172.16.0.0/11, fd00::/7)"
+    else
+        _bad "LAN CIDR rejects host-bit prefixes (172.16.0.0/11, fd00::/7)"
+    fi
+}
+
+test_semantic_rejects_crossing_lan_cidr() {
+    if _rejected "$(_lan_rule 192.168.0.0/13)" && _rejected "$(_lan_rule fc00::/6 ipv6)"; then
+        _ok "semantic gate refuses a LAN exception that leaves its private block"
+    else
+        _bad "semantic gate refuses a LAN exception that leaves its private block"
+    fi
+}
+
 # ---------------------------------------------------------------------------
 
+# test_summary is the EXIT trap.  A trap that only returns does not publish its
+# return value as the script's status, so the harness must exit explicitly: a
+# summary that printed failures and then let the script exit 0 made
+# run_tests.sh report a green gate.  A status the trap entered with is
+# preserved, never overwritten with 0.
 test_summary() {
+    local status=$?
     echo ""
     echo "firewall_policy: ${PASS} passed, ${FAIL} failed"
-    [ "$FAIL" -eq 0 ]
+    if [ "$FAIL" -ne 0 ]; then
+        status=1
+    fi
+    exit "$status"
 }
 
 trap test_summary EXIT
@@ -605,6 +809,14 @@ test_syntax_rejects_missing_field
 test_syntax_rejects_unknown_key
 test_syntax_rejects_bad_port
 test_syntax_requires_icmp_types
+test_syntax_rejects_duplicate_key
+test_syntax_rejects_empty_list
+test_syntax_rejects_empty_list_item
+test_syntax_rejects_family_mismatch
+test_syntax_rejects_non_slug_id
+test_syntax_accepts_slug_id
+test_render_refuses_unvalidated_id
+test_tokenization_is_not_glob_expanded
 test_semantic_rejects_broad_443
 test_semantic_rejects_external_1080
 test_semantic_rejects_uid_identity
@@ -650,3 +862,7 @@ test_cidr_rejects_host_bits
 test_cidr_accepts_lan_space
 test_cidr_rejects_public_space
 test_loopback_detection
+test_cidr_lan_rejects_crossing_supernet
+test_cidr_lan_accepts_block_bounded_prefix
+test_cidr_lan_rejects_malformed_network
+test_semantic_rejects_crossing_lan_cidr
