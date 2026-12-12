@@ -34,7 +34,7 @@ cat > "${STUB_BIN}/adguardvpn-cli" <<'STUB'
 case "${1:-}" in
     status)
         printf '%s\n' "${ADGUARD_TEST_STATUS:-}"
-        exit 0
+        exit "${ADGUARD_TEST_EXIT:-0}"
         ;;
     *)
         exit 0
@@ -43,12 +43,7 @@ esac
 STUB
 chmod +x "${STUB_BIN}/adguardvpn-cli"
 
-# Source dependencies: config.sh -> logging.sh (provides `log`), then
-# vpn_status.sh which provides the function under test.
-# shellcheck source=../scripts/lib/config.sh
-source "${PROJECT_DIR}/scripts/lib/config.sh"
-# shellcheck source=../scripts/lib/vpn_status.sh
-source "${PROJECT_DIR}/scripts/lib/vpn_status.sh"
+source "${PROJECT_DIR}/scripts/utils.sh"
 
 failures=0
 total=0
@@ -85,13 +80,20 @@ assert_vpn_connected_for "lowercase connected"    "vpn connected in tun mode"   
 assert_vpn_connected_for "title case"             "VPN Is Connected (TUN)"        0
 assert_vpn_connected_for "leading banner line"    "Status update: Connected"       0
 assert_vpn_connected_for "trailing Connected"     "Status: Connected"              0
+assert_vpn_connected_for "connection status"      "Connection status: Connected"   0
+assert_vpn_connected_for "brand prefix"           "AdGuard VPN connected"          0
+assert_vpn_connected_for "colon separator"        "VPN: Connected"                 0
 
 echo ""
 echo "== check_adguard_vpn_status() -- NOT connected (return 1) =="
-## Note: a bare "Not connected" string is ambiguous and the regex will
-## match it as "connected" -- that is by design, since the daemon is
-## expected to never emit that exact phrase while disconnected.  We test
-## with the camel-cased variant which cannot occur in real output.
+assert_vpn_connected_for "negative" "Not connected" 1
+assert_vpn_connected_for "negative status" "VPN is NOT connected in tun mode" 1
+assert_vpn_connected_for "negative adverb" "VPN is not currently connected" 1
+assert_vpn_connected_for "historical status" "Previously connected to server" 1
+assert_vpn_connected_for "historical last" "Last connected: 2024-01-01" 1
+assert_vpn_connected_for "historical was" "VPN was connected" 1
+assert_vpn_connected_for "no longer" "No longer connected" 1
+ADGUARD_TEST_EXIT=1 assert_vpn_connected_for "failed CLI" "Connected" 1
 assert_vpn_connected_for "Not connected (variant)" "NotConnected"                   1
 assert_vpn_connected_for "Disconnected"           "Disconnected"                   1
 assert_vpn_connected_for "Disconnected in mode"   "Disconnected in tun mode"       1
@@ -144,7 +146,8 @@ total=$((total + 1))
 if grep -q '/opt/adguardvpn_cli/scripts/healthcheck.sh' \
        "${PROJECT_DIR}/docker-compose.yml" && \
    grep -q 'healthcheck_main' "${PROJECT_DIR}/scripts/healthcheck.sh" && \
-   grep -q 'ks_socks_port_listening' "${PROJECT_DIR}/scripts/healthcheck.sh"; then
+   grep -q 'check_vpn_health' "${PROJECT_DIR}/scripts/healthcheck.sh" && \
+   grep -q 'ks_socks_port_listening' "${PROJECT_DIR}/scripts/lib/vpn_status.sh"; then
     echo "  PASS: Compose uses the mode-aware healthcheck helper"
 else
     echo "  FAIL: Compose does not use the mode-aware healthcheck helper"

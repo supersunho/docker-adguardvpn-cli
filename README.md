@@ -40,7 +40,7 @@ docker-entrypoint.sh (PID 1)
     ├── config_bootstrap()              Load, normalize, and validate env vars
     ├── data + optional identity setup  Before network, OAuth, or VPN side effects
     ├── pre-VPN IP baseline (kill switch enabled)
-    │   ├── TUN: get_public_ip()        DNS + HTTP discovery
+    │   ├── TUN: get_public_ip()        HTTP required, DNS for comparison
     │   └── SOCKS: get_public_ip_direct() HTTP discovery without the proxy
     ├── init.sh                         OAuth → CLI config → VPN connect
     └── runtime monitor (one of these)
@@ -201,10 +201,12 @@ In SOCKS mode, sharing the network namespace does not force application traffic 
 
 Compose runs `/opt/adguardvpn_cli/scripts/healthcheck.sh` every minute, with a five-minute startup period. The check is mode-aware:
 
-- **TUN**: `adguardvpn-cli status` must report `Connected`.
+- **TUN**: `adguardvpn-cli status` must exit successfully and report an affirmative `Connected` status. `Not connected` fails the check.
 - **SOCKS**: the configured TCP listener must be present and a public-IP request must succeed through that proxy. A listening port by itself is not considered healthy.
 
-The healthcheck is independent of the kill-switch process. When the kill switch is enabled, a healthy container still terminates if that process detects a VPN failure or IP leak.
+With the kill switch disabled, the supervisor uses these same checks during startup and every minute after the first successful check. SOCKS health probes allow two seconds per service, leaving five seconds of the 15-second Docker timeout for overhead across five services.
+
+The kill switch compares each IP with the pre-VPN baseline using the same HTTP service in both modes. If that service stops responding, the kill switch drops the preference and re-discovers another working service in the same check instead of terminating; because every probe is still compared with the pre-VPN real IP, a real leak is still detected. A passing healthcheck alone does not rule out a leak.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -267,8 +269,8 @@ Use Docker Engine with the Compose v2 plugin. TUN mode requires a Linux host tha
 > - **Deprecated auth variables**: `ADGUARD_USERNAME` and `ADGUARD_PASSWORD` are no longer used for authentication since version 1.5.10. Use the web-based OAuth device code flow instead.
 > - **`ADGUARD_USE_KILL_SWITCH_CHECK_INTERVAL`**: A very short check interval is not recommended.
 > - **`ADGUARD_USE_KILL_SWITCH_SOCKS_CHECK_INTERVAL`**: Leave it unset or empty to inherit the global interval. A non-empty invalid value fails configuration validation at startup.
-> - **`ADGUARD_MAX_WAIT_TIME`**: This value limits the wait for the AdGuard VPN log file after connection and, when the kill switch is enabled, tunnel activation.
-> - **`ADGUARD_VPN_STARTUP_GRACE_SECONDS`**: Default 30. Set to `0` to restore the legacy immediate-check semantics. Bounded to 0-600.
+> - **`ADGUARD_MAX_WAIT_TIME`** applies independently to tunnel activation and, when `ADGUARD_SHOW_LOG=true`, the background log file wait. The tunnel deadline includes CLI checks, IP probes and polling delays. Monitoring starts without waiting for logs.
+> - **`ADGUARD_VPN_STARTUP_GRACE_SECONDS`** gives the supervisor 30 seconds by default (0–600) to obtain its first healthy result, including time spent on probes. Set `0` for one immediate check without startup retries. After the first success, the supervisor checks every minute and exits on failure.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -444,6 +446,7 @@ OPEN THIS LINK IN YOUR BROWSER:
 ```
 
 - The link expires after **15 minutes** (configurable via `ADGUARD_AUTH_TIMEOUT`).
+- If the login process fails before that window closes (for example a transient device-code timeout), the container retries the browser login up to three times in the same run before it exits.
 - If you miss the window, the container exits and restarts automatically — look for the new URL in the logs after restart.
 - If authentication repeatedly fails (`ADGUARD_AUTH_RESET_AFTER_FAILURES` consecutive failures, default 3), the data directory is reset and a new OAuth flow begins.
 - To force a fresh authentication, stop the container and remove its persisted data. Delete `./data` when using the default bind mount, or run `docker compose down -v` when using the named-volume alternative, then start the service again.
@@ -542,7 +545,7 @@ When `ADGUARD_CONNECTION_TYPE=SOCKS`, the kill switch probes the public IP throu
 - `ifconfig` — `https://ifconfig.co/ip`
 - `ident` — `https://ident.me`
 
-The first call picks a working service in fixed order and locks to it for the lifetime of the kill-switch process. If that service fails, the lock is cleared and the next attempt re-discovers a working service. The monitoring path (`ks_detect_ip_consistent`) always uses HTTP for both TUN and SOCKS modes. TUN startup discovery (`get_public_ip`) may use four DNS resolvers plus HTTP; SOCKS startup discovery (`get_public_ip_direct`) uses direct HTTP only so the pre-VPN baseline bypasses the proxy.
+Monitoring (`ks_detect_ip_consistent`) uses HTTP in both modes. TUN startup (`get_public_ip`) requires a valid HTTP baseline even when DNS succeeds. It caches the DNS method only when both results agree. SOCKS startup (`get_public_ip_direct`) uses direct HTTP to bypass the proxy.
 
 > [!IMPORTANT]
 > In SOCKS mode the kill switch treats the proxy as down when the listener is unavailable or all five services remain unreachable through the configured retry attempts, then **terminates the container**. It cannot distinguish a tunnel failure from a transient external outage. To reduce how often the kill switch calls out, raise `ADGUARD_USE_KILL_SWITCH_SOCKS_CHECK_INTERVAL` (for example, `15` or `30`). Leave the value unset or empty to inherit `ADGUARD_USE_KILL_SWITCH_CHECK_INTERVAL`; a non-empty invalid value is rejected during configuration validation.

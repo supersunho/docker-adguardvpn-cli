@@ -125,7 +125,7 @@ test_socks_detect_returns_on_connected() {
     check_adguard_vpn_status() { return 0; }
     ks_socks_port_listening() { return 0; }
     # A successful response must come from the proxy path.
-    ks_detect_ip_consistent() { echo "198.51.100.20"; return 0; }
+    ks_detect_ip_consistent() { KS_PROBE_IP="198.51.100.20"; }
     log() { :; }
 
     if ks_detect_current_ip; then
@@ -183,7 +183,7 @@ test_socks_detect_surfaces_direct_ip_leak() {
     check_adguard_vpn_status() { return 0; }
     ks_socks_port_listening() { return 0; }
     # Simulate a proxy path that has fallen back to the host's real egress.
-    ks_detect_ip_consistent() { echo "$KS_REAL_IP"; return 0; }
+    ks_detect_ip_consistent() { KS_PROBE_IP="$KS_REAL_IP"; }
     log() { :; }
 
     if ks_detect_current_ip && ks_is_leak; then
@@ -205,7 +205,7 @@ test_tun_detect_still_uses_ip() {
     local ip_detect_called=0
     # shellcheck disable=SC2329
     check_adguard_vpn_status() { return 1; }
-    IP_COUNTER_FILE="$(mktemp)"; ks_detect_ip_consistent() { echo 1 > "$IP_COUNTER_FILE"; echo "1.2.3.4"; return 0; }
+    IP_COUNTER_FILE="$(mktemp)"; ks_detect_ip_consistent() { echo 1 > "$IP_COUNTER_FILE"; KS_PROBE_IP="1.2.3.4"; }
     log() { :; }
 
     if ks_detect_current_ip; then

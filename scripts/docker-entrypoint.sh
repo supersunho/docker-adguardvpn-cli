@@ -60,27 +60,33 @@ supervise_vpn() {
     # user-supplied ADGUARD_VPN_STARTUP_GRACE_SECONDS=1 actually finishes in
     # ~1s rather than 5s, and grace=6 finishes in ~6s rather than 10s.
     local grace="${ADGUARD_VPN_STARTUP_GRACE_SECONDS:-30}"
-    local waited=0
+    local _probe_deadline_us=0
+    if (( grace > 0 )); then
+        _probe_deadline_us=$(( $(startup_now_us) + grace * 1000000 ))
+    fi
     local sleep_for
-    while [ "${waited}" -lt "${grace}" ]; do
-        if check_adguard_vpn_status; then
-            break
-        fi
-        sleep_for=$((grace - waited))
-        if [ "${sleep_for}" -gt 5 ]; then
-            sleep_for=5
-        fi
-        sleep "${sleep_for}" &
-        wait "$!"
-        waited=$((waited + sleep_for))
-    done
-
     while true; do
-        if ! check_adguard_vpn_status; then
+        if (( _probe_deadline_us )) && ! startup_remaining >/dev/null; then
+            log ERROR "VPN startup grace period expired"
+            return 1
+        fi
+        if check_vpn_health; then
+            if (( _probe_deadline_us )) && ! startup_remaining >/dev/null; then
+                log ERROR "VPN startup grace period expired"
+                return 1
+            fi
+            _probe_deadline_us=0
+            sleep_for=60
+        elif (( _probe_deadline_us )); then
+            if ! sleep_for=$(startup_remaining 5); then
+                log ERROR "VPN startup grace period expired"
+                return 1
+            fi
+        else
             log ERROR "VPN status check failed — supervisor exiting"
             return 1
         fi
-        sleep 60 &
+        sleep "$sleep_for" &
         wait "$!"
     done
 }
@@ -216,11 +222,11 @@ if [ "${ADGUARD_USE_KILL_SWITCH,,}" = "true" ]; then
     # Retry IP detection up to 3 times with 5s delay to tolerate transient
     # network unavailability at container startup (e.g. Docker bridge not ready).
     REAL_IP="ERROR"
+    baseline_probe=get_public_ip
+    if is_socks_mode; then baseline_probe=get_public_ip_direct; fi
     for _attempt in 1 2 3; do
-        if [ "${ADGUARD_CONNECTION_TYPE,,}" = "socks" ]; then
-            REAL_IP=$(get_public_ip_direct 2>/dev/null) || REAL_IP="ERROR"
-        else
-            REAL_IP=$(get_public_ip 2>/dev/null) || REAL_IP="ERROR"
+        if "$baseline_probe" >/dev/null 2>&1; then
+            REAL_IP="$_IP_DETECTED_IP"
         fi
         if [ -n "$REAL_IP" ] && [ "$REAL_IP" != "ERROR" ]; then
             break
@@ -259,37 +265,27 @@ log INFO "VPN connected successfully"
 # Log File Setup
 # =============================================================================
 
-log INFO "Waiting for AdGuard VPN log file..."
-
-_LOG_WAIT_MAX="${ADGUARD_MAX_WAIT_TIME:-60}"
-_LOG_WAITED=0
-while [ ! -f "$LOG_FILE" ]; do
-    if [ "$_LOG_WAITED" -ge "$_LOG_WAIT_MAX" ]; then
-        log WARN "Log file did not appear within ${_LOG_WAIT_MAX}s — continuing without log tail"
-        break
-    fi
-    sleep 1 &
-    wait $!
-    _LOG_WAITED=$((_LOG_WAITED + 1))
-done
-unset _LOG_WAIT_MAX _LOG_WAITED
-
-if [ -f "$LOG_FILE" ]; then
-    log INFO "Log file ready"
-
-    if [ "${ADGUARD_SHOW_LOG,,}" = "true" ]; then
+follow_vpn_log() {
+    local remaining="${ADGUARD_MAX_WAIT_TIME:-60}"
+    log INFO "Waiting for AdGuard VPN log file..."
+    while [ ! -f "$LOG_FILE" ] && [ "$remaining" -gt 0 ]; do
+        sleep 1 &
+        wait "$!"
+        remaining=$((remaining - 1))
+    done
+    if [ -f "$LOG_FILE" ]; then
+        log INFO "Log file ready"
         if [ "${ADGUARD_SHOW_LOG_LEVEL,,}" = "debug" ]; then
-            tail -F --pid="$$" "$LOG_FILE" &
-            TAIL_PID=$!
-        else
-            # --pid ensures the tail child exits when PID 1 shuts down, even
-            # though the filtered mode uses a pipeline.
-            tail -F --pid="$$" "$LOG_FILE" | grep --line-buffered -v -i -E '(debug|trace)' 2>/dev/null &
-            TAIL_PID=$!
+            exec tail -F --pid="$$" "$LOG_FILE"
         fi
+        exec tail -F --pid="$$" "$LOG_FILE" > >(grep --line-buffered -viE '(debug|trace)')
     fi
-else
     log WARN "Continuing without AdGuard VPN log tail"
+}
+
+if [ "${ADGUARD_SHOW_LOG,,}" = "true" ]; then
+    follow_vpn_log &
+    TAIL_PID=$!
 fi
 
 # =============================================================================
@@ -317,7 +313,7 @@ if [ "${ADGUARD_USE_KILL_SWITCH,,}" = "true" ]; then
 
     export REAL_IP_BEFORE_VPN="$REAL_IP"
 
-    /opt/adguardvpn_cli/scripts/killswitch.sh "$REAL_IP" &
+    /opt/adguardvpn_cli/scripts/killswitch.sh "$REAL_IP" "$_IP_LAST_HTTP_ID" &
     KILL_PID=$!
 
     if ! kill -0 "${KILL_PID}" 2>/dev/null; then
@@ -330,7 +326,7 @@ if [ "${ADGUARD_USE_KILL_SWITCH,,}" = "true" ]; then
     wait_for_kill_switch
 
 else
-    log WARN "Kill Switch DISABLED — container will continue even if VPN fails"
+    log WARN "Kill Switch DISABLED — supervising VPN health"
 
     # Start VPN supervisor in background to keep container alive
     supervise_vpn &

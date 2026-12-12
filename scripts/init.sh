@@ -130,28 +130,37 @@ _record_auth_failure() {
     return 0
 }
 
-_oauth_login() {
-    log_force INFO ""
-    log_force INFO "=============================================="
-    log_force INFO "      WEB AUTHENTICATION REQUIRED"
-    log_force INFO "=============================================="
-    log_force INFO ""
-    log_force INFO "AdGuard VPN requires browser-based authentication."
-    log_force INFO ""
-    log_force INFO "The login command below will display a URL."
-    log_force INFO "Open that URL in your browser, complete the"
-    log_force INFO "authentication, and the process will continue"
-    log_force INFO "automatically."
-    log_force INFO ""
-    log_force INFO "NOTE: ADGUARD_USERNAME/ADGUARD_PASSWORD are no"
-    log_force INFO "longer used. Please authenticate via the URL."
-    log_force INFO "=============================================="
-    log_force INFO ""
+# util-linux script(1) can run the CLI under a pseudo-terminal.  Without a TTY
+# the CLI's console reader fails and logs "get_char" warnings in a tight loop
+# for the whole device-code window (100% CPU and tens of MB of rotated logs),
+# even though the browser flow itself still completes.  Probe once: BSD/macOS
+# script(1) has incompatible flags and falls back to a direct run.
+_AUTH_LOGIN_PTY=""
+_auth_login_pty_supported() {
+    if [ -z "${_AUTH_LOGIN_PTY:-}" ]; then
+        if command -v script >/dev/null 2>&1 && \
+           script -qec true /dev/null >/dev/null 2>&1; then
+            _AUTH_LOGIN_PTY=true
+        else
+            _AUTH_LOGIN_PTY=false
+        fi
+    fi
+    [ "$_AUTH_LOGIN_PTY" = true ]
+}
 
+# One browser-login attempt.
+# Usage: _oauth_login_attempt <attempt-number> <total-attempts>
+# Returns: 0 authenticated, 1 CLI failure, 2 timeout
+_oauth_login_attempt() {
+    local attempt="$1" total="$2"
     local temp_file
     temp_file="$(mktemp /tmp/adguard-login-XXXXXX 2>/dev/null)" || temp_file="/tmp/adguard-login-$$"
 
-    adguardvpn-cli login > "$temp_file" 2>&1 &
+    if _auth_login_pty_supported; then
+        script -qec "adguardvpn-cli login" /dev/null > "$temp_file" 2>&1 &
+    else
+        adguardvpn-cli login > "$temp_file" 2>&1 &
+    fi
     local login_pid=$!
 
     tail -f "$temp_file" 2>/dev/null &
@@ -183,6 +192,9 @@ _oauth_login() {
             log_force INFO "  Authenticate in your browser, then wait here."
             log_force INFO "  The container will detect the login"
             log_force INFO "  automatically and continue."
+            if [ "$total" -gt 1 ]; then
+                log_force INFO "  (login attempt ${attempt}/${total})"
+            fi
             log_force INFO "=============================================="
             log_force INFO ""
 
@@ -216,21 +228,79 @@ _oauth_login() {
         if [ "$url_printed" = true ]; then
             _record_auth_failure || true
         fi
-        return 1
+        return 2
     fi
 
     if [ "$login_exit" -ne 0 ]; then
         log_force ERROR "adguardvpn-cli login failed (exit code: ${login_exit})"
-        if [ "$url_printed" = true ] || printf '%s\n' "$login_output" | grep -qiE \
-            'not logged in|authentication required|login required|unauthorized|session expired|invalid session'; then
-            _record_auth_failure || true
+        ## Count the failure against the persisted reset threshold once, after
+        ## the final in-run attempt, so a successful retry leaves no trace.
+        if [ "$attempt" -ge "$total" ]; then
+            if [ "$url_printed" = true ] || printf '%s\n' "$login_output" | grep -qiE \
+                'not logged in|authentication required|login required|unauthorized|session expired|invalid session'; then
+                _record_auth_failure || true
+            fi
         fi
         return 1
     fi
 
-    log_force INFO "Authentication completed successfully"
-    _clear_auth_failures
     return 0
+}
+
+# Browser login with a bounded in-run retry.  The CLI occasionally drops a
+# device-code poll on a transient timeout (~70s) long before the window
+# closes; exiting the container and relying on the restart policy for that is
+# wasteful, so retry a few times before giving up.
+_oauth_login() {
+    log_force INFO ""
+    log_force INFO "=============================================="
+    log_force INFO "      WEB AUTHENTICATION REQUIRED"
+    log_force INFO "=============================================="
+    log_force INFO ""
+    log_force INFO "AdGuard VPN requires browser-based authentication."
+    log_force INFO ""
+    log_force INFO "The login command below will display a URL."
+    log_force INFO "Open that URL in your browser, complete the"
+    log_force INFO "authentication, and the process will continue"
+    log_force INFO "automatically."
+    log_force INFO ""
+    log_force INFO "NOTE: ADGUARD_USERNAME/ADGUARD_PASSWORD are no"
+    log_force INFO "longer used. Please authenticate via the URL."
+    log_force INFO "=============================================="
+    log_force INFO ""
+
+    local total_attempts=3
+    local attempt=1
+    local rc=0
+
+    while [ "$attempt" -le "$total_attempts" ]; do
+        if [ "$attempt" -gt 1 ]; then
+            log_force WARN "Retrying browser login (attempt ${attempt}/${total_attempts})..."
+        fi
+
+        rc=0
+        _oauth_login_attempt "$attempt" "$total_attempts" || rc=$?
+
+        if [ "$rc" -eq 0 ]; then
+            log_force INFO "Authentication completed successfully"
+            _clear_auth_failures
+            return 0
+        fi
+
+        ## A timeout means the operator had the full window; leave recovery to
+        ## the restart policy so a fresh device code is issued.
+        if [ "$rc" -eq 2 ]; then
+            return 1
+        fi
+
+        attempt=$((attempt + 1))
+        if [ "$attempt" -le "$total_attempts" ]; then
+            sleep 5 &
+            wait $! 2>/dev/null || true
+        fi
+    done
+
+    return 1
 }
 
 # =============================================================================

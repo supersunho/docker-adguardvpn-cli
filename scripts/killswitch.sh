@@ -5,7 +5,7 @@
 # A four-state machine (STANDBY → PROTECTED → LEAK_WARNING → TERMINATING)
 # that monitors VPN status and terminates the container on IP leaks.
 #
-# Usage: killswitch.sh <real_ip_before_vpn>
+# Usage: killswitch.sh <real_ip_before_vpn> <http_method>
 
 set -euo pipefail
 
@@ -33,9 +33,14 @@ trap _ks_shutdown TERM INT
 # =============================================================================
 
 KS_REAL_IP="${1:-$REAL_IP_BEFORE_VPN}"
+KS_BASELINE_HTTP_ID="${2:-}"
+if [[ -z $KS_BASELINE_HTTP_ID ]]; then
+    log ERROR "Missing baseline HTTP method. Usage: $0 <real_ip_before_vpn> <http_method>"
+    exit 1
+fi
 
 if [ -z "$KS_REAL_IP" ]; then
-    log ERROR "Real IP not provided. Usage: $0 <real_ip_before_vpn>"
+    log ERROR "Real IP not provided. Usage: $0 <real_ip_before_vpn> <http_method>"
     exit 1
 fi
 

@@ -170,7 +170,7 @@ _IP_METHOD_FILE="${HOME}/.local/share/adguardvpn-cli/ip_method.txt"
 # Usage: _ip_save_methods <dns_id> <http_id>
 #   dns_id:  allowlisted DNS method ID, or empty
 #   http_id: allowlisted HTTP method ID, or empty
-_ip_save_methods() {
+_ip_save_methods() (
     local dns_id="${1:-}" http_id="${2:-}"
     local dir
     dir="$(dirname "$_IP_METHOD_FILE")"
@@ -199,16 +199,16 @@ _ip_save_methods() {
         rm -f "$tmpfile"
         return 1
     fi
-}
+)
 
 # Load saved method IDs.
 # Ignores lines that don't match v1|type|id format or unknown IDs.
-# Usage: read -r saved_dns saved_http <<< "$(_ip_load_methods)"
+# Usage: IFS='|' read -r saved_dns saved_http <<< "$(_ip_load_methods)"
 _ip_load_methods() {
     local saved_dns="" saved_http=""
 
     if [ ! -f "$_IP_METHOD_FILE" ]; then
-        echo "" ""
+        echo '|'
         return
     fi
 
@@ -226,7 +226,7 @@ _ip_load_methods() {
         fi
     done < "$_IP_METHOD_FILE"
 
-    echo "$saved_dns" "$saved_http"
+    printf '%s|%s\n' "$saved_dns" "$saved_http"
 }
 
 # =============================================================================
@@ -255,7 +255,7 @@ get_public_ip() {
 
     # Try saved methods first (fast path)
     local saved_dns saved_http
-    read -r saved_dns saved_http <<< "$(_ip_load_methods)"
+    IFS='|' read -r saved_dns saved_http <<< "$(_ip_load_methods)"
 
     # --- DNS detection --------------------------------------------------------
     if [ -n "$saved_dns" ] && [ "$use_socks5" = false ]; then
@@ -292,34 +292,13 @@ get_public_ip() {
     # --- Result reconciliation ------------------------------------------------
     rm -f "$_IP_METHOD_FILE"
 
-    if [ -n "$dns_ip" ] && [ -n "$http_ip" ]; then
-        if [ "$dns_ip" = "$http_ip" ]; then
-            # Consistent -- save both methods that succeeded
-            _ip_save_methods "$_IP_LAST_DNS_ID" "$_IP_LAST_HTTP_ID" || \
-                log WARN "Could not persist IP detection methods"
-            echo "$dns_ip"
-            return 0
-        else
-            # Mismatch -- prefer HTTP in SOCKS mode, DNS in TUN mode
-            if [ "$use_socks5" = true ]; then
-                _ip_save_methods "" "$_IP_LAST_HTTP_ID" || \
-                    log WARN "Could not persist IP detection method"
-                echo "$http_ip"
-            else
-                _ip_save_methods "$_IP_LAST_DNS_ID" "" || \
-                    log WARN "Could not persist IP detection method"
-                echo "$dns_ip"
-            fi
-            return 0
+    if [ -n "$http_ip" ]; then
+        if [ "$dns_ip" != "$http_ip" ]; then
+            _IP_LAST_DNS_ID=""
         fi
-    elif [ -n "$dns_ip" ]; then
-        _ip_save_methods "$_IP_LAST_DNS_ID" "" || \
+        _ip_save_methods "$_IP_LAST_DNS_ID" "$_IP_LAST_HTTP_ID" || \
             log WARN "Could not persist IP detection method"
-        echo "$dns_ip"
-        return 0
-    elif [ -n "$http_ip" ]; then
-        _ip_save_methods "" "$_IP_LAST_HTTP_ID" || \
-            log WARN "Could not persist IP detection method"
+        _IP_DETECTED_IP="$http_ip"
         echo "$http_ip"
         return 0
     fi
@@ -328,7 +307,7 @@ get_public_ip() {
         log ERROR "All IP detection methods failed via SOCKS5 proxy"
         log ERROR "Check SOCKS5 proxy connectivity and credentials"
     else
-        log ERROR "All IP detection methods failed"
+        log ERROR "HTTP IP detection failed"
         log ERROR "Check network connectivity"
     fi
     rm -f "$_IP_METHOD_FILE"

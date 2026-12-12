@@ -131,6 +131,20 @@ test_detector_uses_socks5_for_discovery
 test_detector_uses_socks5_for_locked_method
 test_detector_continues_after_method_failure
 
+ADGUARD_CONNECTION_TYPE=TUN
+KS_LOCKED_HTTP_ID=""
+FAIL_FIRST_HTTP=true
+ks_detect_current_ip
+FAIL_FIRST_HTTP=false
+: > "$CALL_LOG"
+ks_detect_current_ip
+if [[ $KS_LOCKED_HTTP_ID == ipify && $(cat "$CALL_LOG") == 'ipify|false' ]]; then
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: monitor did not retain the working HTTP method"
+    FAIL=$((FAIL + 1))
+fi
+
 echo ""
 echo "=========================================="
 echo " Results: ${PASS} passed, ${FAIL} failed"
