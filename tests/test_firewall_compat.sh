@@ -106,7 +106,7 @@ test_readme_documents_firewall_keys() {
 test_disabled_mode_is_noop() {
     # The libs must not touch nft or the filesystem when the flag is off.
     local out
-    out=$(ADGUARD_PREVENTIVE_FIREWALL=false bash -c '
+    out=$(cd "${PROJECT_DIR}" && ADGUARD_PREVENTIVE_FIREWALL=false bash -c '
         set -euo pipefail
         source scripts/lib/logging.sh
         source scripts/lib/firewall_policy.sh

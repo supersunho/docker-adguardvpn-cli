@@ -538,11 +538,15 @@ RUNNER
 # coreutils may skip; on any other platform the requirement is a failure, not
 # a silent skip.
 _require_gnu_timeout() {
-    local version="" os_name
+    local version="" os_name timeout_bin
     os_name=$(uname -s 2>/dev/null || echo unknown)
-    version=$(timeout --version 2>&1 || true)
+    # Resolve the binary, not a shell function: init.sh installs a timeout()
+    # wrapper in the shells that source it, and a leaked function would answer
+    # --version with the wrapper instead of GNU coreutils.
+    timeout_bin=$(type -P timeout 2>/dev/null || true)
+    version=$("${timeout_bin:-false}" --version 2>&1 || true)
 
-    if command -v timeout >/dev/null 2>&1 && printf '%s' "$version" | grep -q 'GNU'; then
+    if [ -n "$timeout_bin" ] && printf '%s' "$version" | grep -q 'GNU'; then
         return 0
     fi
     if [ "$os_name" = "Darwin" ]; then
@@ -550,7 +554,7 @@ _require_gnu_timeout() {
         PASS=$((PASS + 1))
         return 1
     fi
-    echo "  FAIL: GNU timeout is required on ${os_name} (the CLI deadline shim depends on it)"
+    echo "  FAIL: GNU timeout is required on ${os_name} (bin=${timeout_bin:-none})"
     FAIL=$((FAIL + 1))
     return 1
 }
