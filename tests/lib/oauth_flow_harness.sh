@@ -1,7 +1,9 @@
 #!/bin/bash
 #
-# OAuth flow harness — replicates the _oauth_login() logic from init.sh
-# for testing with a mock adguardvpn-cli.  Called by test_oauth_detection.sh.
+# OAuth flow harness — a single-attempt replica of the _oauth_login() logic
+# in init.sh, used by test_oauth_detection.sh for URL/timeout formatting.
+# The real retry and PTY behaviour is covered by test_oauth_login.sh, which
+# extracts the production functions from init.sh.
 #
 # Environment:
 #   MOCK_TIMEOUT  — override timeout in seconds (default 1800)

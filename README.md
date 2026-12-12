@@ -154,9 +154,11 @@ services:
 
 | Gateway mode | Compose healthcheck |
 | --- | --- |
-| TUN | CLI reports `Connected`. |
-| SOCKS | The configured listener is open and a public-IP request succeeds through it. |
+| TUN | The CLI exits successfully and reports an affirmative `Connected` status; `Not connected` fails. |
+| SOCKS | The configured listener is open and a public-IP request succeeds through it; a listening port alone is not considered healthy. |
 | Preventive firewall enabled | Firewall readiness and local DNS listeners pass. Check actual egress and DNS replies from an admitted workload. |
+
+With the kill switch disabled, the supervisor uses these same checks during startup and every minute after the first successful check. SOCKS health probes allow two seconds per service, leaving five seconds of the 15-second Docker timeout for overhead across five services.
 
 ## Preventive firewall
 
@@ -224,6 +226,8 @@ A listening local DNS service does not prove that the upstream responds. Test DN
 ## Kill switch and Smart Reconnect
 
 The reactive kill switch monitors public IP and exits on exhausted probes or leaks beyond the configured tolerance. Disabling `ADGUARD_USE_KILL_SWITCH` selects the status supervisor. A firewall integrity failure still closes admission and terminates the gateway.
+
+TUN startup requires a valid HTTP baseline even when DNS detection succeeds; DNS only cross-checks the result. If the baseline service stops responding, the kill switch drops the preference and re-discovers another working HTTP service in the same check instead of terminating. Every probe is still compared with the pre-VPN real IP, so a real leak is still detected. A passing healthcheck alone does not rule out a leak.
 
 <p align="center">
 <picture>
@@ -341,7 +345,7 @@ The gateway does not refuse to start on those legacy values. It maps them to `AU
 | `ADGUARD_USE_KILL_SWITCH_SOCKS_CHECK_INTERVAL` | Kill switch check interval when `ADGUARD_CONNECTION_TYPE=SOCKS`; leave unset or empty to inherit `ADGUARD_USE_KILL_SWITCH_CHECK_INTERVAL` | _(empty)_ | Positive integer or empty |
 | `ADGUARD_MAX_LEAK_TOLERANCE` | Number of leak detections before termination (0 = immediate) | `0` | Non-negative integer |
 | `ADGUARD_LEAK_WARNING_ONLY` | Only warn on leaks, do not terminate | `false` | `true` / `false` |
-| `ADGUARD_VPN_STARTUP_GRACE_SECONDS` | Status-supervisor grace period when the kill switch is disabled (ignored when it is enabled) | `30` | Integer 0-600 |
+| `ADGUARD_VPN_STARTUP_GRACE_SECONDS` | Status-supervisor startup grace period when the kill switch is disabled (ignored when it is enabled); includes CLI and HTTP probe time, `0` performs one immediate check and then checks every minute after the first success | `30` | Integer 0-600 |
 | `ADGUARD_PREVENTIVE_FIREWALL` | Enable the preventive nftables firewall (default off; existing reactive kill-switch behavior is preserved) | `false` | `true` / `false` |
 | `ADGUARD_FIREWALL_ENDPOINTS` | Additional trusted VPN endpoint addresses | _(empty)_ | Comma-separated IPv4/IPv6 addresses or empty |
 | `ADGUARD_FIREWALL_DOH` | Optional preventive firewall DNS-over-HTTPS upstream | _(empty)_ | `https://host/path#bootstrap-IP` |
@@ -368,7 +372,7 @@ The gateway does not refuse to start on those legacy values. It maps them to `AU
 | `ADGUARD_SHOW_LOG` | Master switch for container log output (false = silent, except critical messages like OAuth URL) | `true` | `true` / `false` |
 | `ADGUARD_SHOW_LOG_LEVEL` | Container log level filter | `INFO` | `DEBUG` / `INFO` / `WARN` / `ERROR` |
 | `ADGUARD_SHOW_SUMMARY` | Show kill switch periodic summary in container logs | `true` | `true` / `false` |
-| `ADGUARD_MAX_WAIT_TIME` | Maximum wait time in seconds for the AdGuard VPN log file and, when enabled, kill-switch tunnel activation | `60` | Positive integer |
+| `ADGUARD_MAX_WAIT_TIME` | Maximum wait in seconds for kill-switch tunnel activation and, when `ADGUARD_SHOW_LOG=true`, the background log file wait; the tunnel deadline includes CLI checks, IP probes and polling delays, and monitoring starts without waiting for logs | `60` | Positive integer |
 | **Build-time only** _(not honored at runtime)_ | | | |
 | `PUID` | User ID for the container's app user (default avoids conflict with Ubuntu 24.04 built-in `ubuntu` user at 1000) | `1001` | Positive integer (build arg) |
 | `PGID` | Group ID for the container's app user | `1001` | Positive integer (build arg) |

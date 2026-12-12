@@ -40,7 +40,7 @@ test_supervise_vpn_function_exists() {
 test_supervise_vpn_checks_status() {
     local entrypoint="${PROJECT_DIR}/scripts/docker-entrypoint.sh"
 
-    if grep -q 'check_adguard_vpn_status' "$entrypoint"; then
+    if grep -q 'check_vpn_health' "$entrypoint"; then
         echo "  PASS: supervise_vpn checks parsed VPN status"
         PASS=$((PASS + 1))
     else
@@ -55,7 +55,7 @@ test_supervise_vpn_uses_signal_sleep() {
 
     # Must use "sleep N & wait $!" pattern (not bare "sleep N")
     # so that signals are delivered immediately
-    if grep -q 'sleep 60 \&\s*$' "$entrypoint" || grep -q 'sleep 60 &\s*wait' "$entrypoint"; then
+    if grep -Fq "sleep \"\$sleep_for\" &" "$entrypoint" && grep -Fq 'wait "$!"' "$entrypoint"; then
         echo "  PASS: supervise_vpn uses signal-responsive sleep pattern"
         PASS=$((PASS + 1))
     else
@@ -917,10 +917,8 @@ export ADGUARD_SHOW_LOG=false
 export ADGUARD_USE_KILL_SWITCH=false
 
 # Source required libraries (using real files from project)
-source "${PROJECT_DIR}/scripts/lib/logging.sh"
-source "${PROJECT_DIR}/scripts/lib/vpn_status.sh"
-source "${PROJECT_DIR}/scripts/lib/firewall_mode.sh"
-source "${PROJECT_DIR}/scripts/lib/firewall_runtime.sh"
+export ADGUARD_CONNECTION_TYPE=TUN
+source "${PROJECT_DIR}/scripts/utils.sh"
 source <(sed -n '/^supervise_vpn() {/,/^}/p' "${PROJECT_DIR}/scripts/docker-entrypoint.sh")
 
 # Start in background, print PID
@@ -992,8 +990,9 @@ export HOME="${test_dir}/home"
 export ADGUARD_SHOW_LOG=false
 export ADGUARD_USE_KILL_SWITCH=false
 
-source "${PROJECT_DIR}/scripts/lib/logging.sh"
-source "${PROJECT_DIR}/scripts/lib/vpn_status.sh"
+export ADGUARD_CONNECTION_TYPE=TUN
+export ADGUARD_VPN_STARTUP_GRACE_SECONDS=0
+source "${PROJECT_DIR}/scripts/utils.sh"
 source <(sed -n '/^supervise_vpn() {/,/^}/p' "${PROJECT_DIR}/scripts/docker-entrypoint.sh")
 
 # Run supervise_vpn in foreground (should exit quickly)
@@ -1188,9 +1187,6 @@ echo ""
 # Stub sleep that records its first argument to a log file and returns
 # immediately.  Background form (sleep N &) is preserved by also returning
 # 0 promptly so `wait "$!"` reaps the child without blocking.
-# Only integer-argument calls are recorded so that the runner's own
-# `sleep 0.1` plumbing call (which the stub PATH would otherwise catch)
-# does not contaminate the recorded sequence.
 RECORD_SLEEP_LOG=""
 record_sleep_setup() {
     local stub_dir="$1"
@@ -1199,7 +1195,7 @@ record_sleep_setup() {
     cat > "${stub_dir}/sleep" << STUB
 #!/bin/bash
 ARG="\${1:-0}"
-if [[ "\$ARG" =~ ^[0-9]+\$ ]]; then
+if [[ "\$ARG" =~ ^[0-9]+([.][0-9]+)?\$ ]]; then
     printf '%s\n' "\$ARG" >> "${RECORD_SLEEP_LOG}"
 fi
 exit 0
@@ -1209,7 +1205,6 @@ STUB
 
 # Write the grace recorder runner for a given grace value.  The runner
 # shadows `sleep` via PATH so each call from supervise_vpn is recorded.
-# Plumbing sleeps in the runner itself use /bin/sleep to avoid the shadow.
 write_grace_runner() {
     local test_dir="$1"
     local grace_value="$2"
@@ -1224,21 +1219,14 @@ export HOME="${test_dir}/home"
 export ADGUARD_SHOW_LOG=false
 export ADGUARD_USE_KILL_SWITCH=false
 export ADGUARD_VPN_STARTUP_GRACE_SECONDS="${grace_value}"
-source "${project_dir}/scripts/lib/logging.sh"
-source "${project_dir}/scripts/lib/vpn_status.sh"
+export ADGUARD_CONNECTION_TYPE=TUN
+source "${project_dir}/scripts/utils.sh"
 source <(sed -n '/^supervise_vpn() {/,/^}/p' "${project_dir}/scripts/docker-entrypoint.sh")
 check_adguard_vpn_status() { return 1; }
-supervise_vpn &
-SV_PID=\$!
-# Wait at least grace_value seconds so the recorded sleep sequence
-# completes.  The supervisor runs for the full grace period when status
-# keeps failing, so a shorter wait truncates the recorded log.
-/bin/sleep "${grace_value}"
-# A small additional wait lets the backgrounded stub sleep finish its
-# write to the log before we tear the supervisor down.
-/bin/sleep 0.5
-kill "\${SV_PID}" 2>/dev/null || true
-wait "\${SV_PID}" 2>/dev/null || true
+startup_now_us() {
+    awk '{total+=\$1} END {printf "%d", total*1000000}' "${test_dir}/sleep.log"
+}
+supervise_vpn || true
 echo "GRACE_LOG_START"
 cat "${test_dir}/sleep.log" 2>/dev/null || true
 echo "GRACE_LOG_END"
@@ -1248,15 +1236,13 @@ RUNNER
 
 # Run supervise_vpn with stubbed sleep + always-failing status, then return
 # the contents of the sleep log on stdout (between GRACE_LOG_START/END markers).
-# The runner uses PATH-based sleep shadowing; the runner's own plumbing uses
-# /bin/sleep to bypass that shadow.
 run_grace_recorder() {
     local test_dir="$1"
     local grace_value="$2"
     write_grace_runner "$test_dir" "$grace_value"
     local runner="${test_dir}/run_grace.sh"
     local raw
-    raw=$(bash "$runner" 2>/dev/null || true)
+    raw=$(timeout 15 bash "$runner" 2>/dev/null || true)
     # Extract only the segment between markers so any stray output is excluded.
     local between
     between=$(printf '%s' "$raw" | sed -n '/^GRACE_LOG_START$/,/^GRACE_LOG_END$/p' | sed '1d;$d')
@@ -1325,38 +1311,8 @@ test_grace_600_emits_one_twenty_five_second_sleeps() {
     # We verify the cap-at-5 invariant exactly: every recorded sleep is
     # exactly 5, count == 120, sum == 600, cap_violation == 0.  Any of
     # these being off means the remainder/accumulation fix has regressed.
-    local runner="${test_dir}/run_grace_600.sh"
-    cat > "$runner" << RUNNER
-#!/bin/bash
-set -uo pipefail
-hash -r
-export PATH="${test_dir}:\${PATH}"
-export HOME="${test_dir}/home"
-export ADGUARD_SHOW_LOG=false
-export ADGUARD_USE_KILL_SWITCH=false
-export ADGUARD_VPN_STARTUP_GRACE_SECONDS=600
-
-source "${PROJECT_DIR}/scripts/lib/logging.sh"
-source "${PROJECT_DIR}/scripts/lib/vpn_status.sh"
-source <(sed -n '/^supervise_vpn() {/,/^}/p' "${PROJECT_DIR}/scripts/docker-entrypoint.sh")
-
-check_adguard_vpn_status() { return 1; }
-
-supervise_vpn &
-SV_PID=\$!
-# The stub sleep returns instantly, so 120 ticks finish in milliseconds.
-# Give the loop a generous 2-second ceiling so scheduler jitter cannot
-# truncate the recorded log.
-/bin/sleep 2
-kill "\${SV_PID}" 2>/dev/null || true
-wait "\${SV_PID}" 2>/dev/null || true
-
-# Count and sum the recorded sleep durations.
-awk 'BEGIN{s=0;n=0;cap_violation=0} {s+=\$1; n++; if (\$1 != 5) cap_violation++} END{printf "count=%d sum=%d cap_violation=%d\n", n, s, cap_violation}' "${test_dir}/sleep.log"
-RUNNER
-    chmod +x "$runner"
     local actual
-    actual=$(bash "$runner" 2>&1 | grep -E '^count=' || echo "count=0 sum=0 cap_violation=0")
+    actual=$(run_grace_recorder "$test_dir" 600 | awk '{sum+=$1; if ($1 != 5) bad++} END {printf "count=%d sum=%d cap_violation=%d\n", NR, sum, bad}')
     local count sum cap_violation
     count=$(echo "$actual" | sed -n 's/^count=\([0-9]*\).*/\1/p')
     sum=$(echo "$actual" | sed -n 's/.*sum=\([0-9]*\).*/\1/p')

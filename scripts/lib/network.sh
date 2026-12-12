@@ -21,6 +21,60 @@
 _CURL_CONFIG_FILES=()
 _CURL_CONFIG_CLEANUP_REGISTERED=false
 
+# Absolute probe deadline, in microseconds since the epoch (0 = unbounded).
+#
+# A startup wait that must not overrun its budget declares
+# `local _probe_deadline_us=<deadline>` in its own scope.  Bash dynamic
+# scoping makes that value visible to startup_remaining() and to every probe
+# run through run_startup_probe(), and the value disappears when the wait
+# returns, so no cleanup is required.  Callers below are the only writers:
+# supervise_vpn() and ks_wait_for_vpn_tunnel().
+_probe_deadline_us=0
+_PROBE_TIMEOUT_WARNED=false
+
+startup_now_us() {
+    local now=$EPOCHREALTIME
+    printf '%s\n' "${now/[.,]/}"
+}
+
+startup_remaining() {
+    local remaining=$((_probe_deadline_us - $(startup_now_us)))
+    (( remaining > 0 )) || return 1
+    local cap=${1:-0}
+    if (( cap > 0 && remaining >= cap * 1000000 )); then
+        printf '%s\n' "$cap"
+    elif (( remaining % 1000000 == 0 )); then
+        printf '%d\n' "$((remaining / 1000000))"
+    else
+        printf '%d.%06d\n' "$((remaining / 1000000))" "$((remaining % 1000000))"
+    fi
+}
+
+run_startup_probe() {
+    if (( ! _probe_deadline_us )); then
+        "$@"
+        return $?
+    fi
+    local remaining timeout_bin
+    remaining=$(startup_remaining 0) || return 124
+    # Resolve the binary, not a shell function: sourcing init.sh installs a
+    # timeout() wrapper for the CLI process group, and that wrapper must not
+    # receive probe deadlines.
+    timeout_bin=$(type -P timeout 2>/dev/null || true)
+    if [ -z "$timeout_bin" ]; then
+        ## Without timeout(1) the probe cannot be bounded.  Warn once and run
+        ## it anyway: failing closed here would take the container down on
+        ## hosts that merely lack coreutils.
+        if [ "$_PROBE_TIMEOUT_WARNED" = false ]; then
+            _PROBE_TIMEOUT_WARNED=true
+            log WARN "timeout(1) is not available; startup probes cannot be time-bounded"
+        fi
+        "$@"
+        return $?
+    fi
+    "$timeout_bin" --kill-after=0.1 "$remaining" "$@"
+}
+
 _cleanup_curl_config_files() {
     local f
     for f in "${_CURL_CONFIG_FILES[@]:-}"; do
@@ -66,10 +120,15 @@ _curl_base_args() {
 # authenticate the origin, not the SOCKS proxy.
 # Uses nameref to avoid echo/read-ra round-trip that would mangle
 # credentials with special characters (fixes M-2).
+#
+# A caller that needs a tighter per-request bound may declare
+# `local _socks_probe_timeout_s=<seconds>`; dynamic scoping makes it visible
+# here (the SOCKS healthcheck uses 2s so the whole check fits the compose
+# healthcheck timeout).  Otherwise requests get 10s.
 _curl_socks5_args() {
     local -n _out=$1
     local _proxy_url="socks5://${ADGUARD_SOCKS5_HOST:-127.0.0.1}:${ADGUARD_SOCKS5_PORT:-1080}"
-    _out=('-4' '-s' '--connect-timeout' '5' '--max-time' '10' '-x' "$_proxy_url")
+    _out=('-4' '-s' '--connect-timeout' '5' '--max-time' "${_socks_probe_timeout_s:-10}" '-x' "$_proxy_url")
 
     if [ -n "${ADGUARD_SOCKS5_USERNAME:-}" ] && [ -n "${ADGUARD_SOCKS5_PASSWORD:-}" ]; then
         # Write proxy credentials to a temporary curl config file (chmod 600)
@@ -112,7 +171,7 @@ curl_get() {
     local -a args
     read -ra args <<< "$(_curl_base_args)"
     args+=("$url")
-    curl "${args[@]}" 2>/dev/null
+    run_startup_probe curl "${args[@]}" 2>/dev/null
 }
 
 # Perform a SOCKS5-proxied HTTP GET request
@@ -123,7 +182,7 @@ socks5_curl_get() {
     local -a args
     _curl_socks5_args args
     args+=("$url")
-    curl "${args[@]}" 2>/dev/null
+    run_startup_probe curl "${args[@]}" 2>/dev/null
 }
 
 # Perform a DNS TXT/CH query to discover the public IP

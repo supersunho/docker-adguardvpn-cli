@@ -86,7 +86,7 @@ test_save_methods_preserves_both_records() {
 
     _ip_save_methods "opendns" "aws"
 
-    read -r dns http <<< "$(_ip_load_methods)"
+    IFS='|' read -r dns http <<< "$(_ip_load_methods)"
 
     if [ "$dns" = "opendns" ] && [ "$http" = "aws" ]; then
         echo "  PASS: cache preserves DNS and HTTP methods together"
@@ -121,7 +121,7 @@ test_get_public_ip_persists_both_methods() {
 
     local result
     result=$(get_public_ip)
-    read -r dns http <<< "$(_ip_load_methods)"
+    IFS='|' read -r dns http <<< "$(_ip_load_methods)"
 
     if [ "$result" = "198.51.100.7" ] && \
        [ "$dns" = "opendns" ] && [ "$http" = "aws" ]; then
@@ -172,7 +172,7 @@ test_load_known_method() {
     mkdir -p "$(dirname "$cache")"
     printf 'v1|dns|opendns\n' > "$cache"
 
-    read -r dns http <<< "$(_ip_load_methods)"
+    IFS='|' read -r dns http <<< "$(_ip_load_methods)"
 
     if [ "$dns" = "opendns" ]; then
         echo "  PASS: loaded DNS method is opendns"
@@ -200,7 +200,7 @@ test_load_ignores_unknown_ids() {
     mkdir -p "$(dirname "$cache")"
     printf 'v1|dns|unknown_method\n' > "$cache"
 
-    read -r dns http <<< "$(_ip_load_methods)"
+    IFS='|' read -r dns http <<< "$(_ip_load_methods)"
 
     if [ -z "$dns" ]; then
         echo "  PASS: unknown DNS method ID is ignored"
@@ -220,7 +220,7 @@ test_load_ignores_executable_format() {
     mkdir -p "$(dirname "$cache")"
     printf 'dns|opendns|dig_get +short myip.opendns.com @resolver1.opendns.com\n' > "$cache"
 
-    read -r dns http <<< "$(_ip_load_methods)"
+    IFS='|' read -r dns http <<< "$(_ip_load_methods)"
 
     if [ -z "$dns" ] && [ -z "$http" ]; then
         echo "  PASS: legacy executable format is ignored"
@@ -242,7 +242,7 @@ test_load_ignores_injection() {
     # Literal injection string — shellcheck disable: intentional test content
     printf 'v1|dns|$(touch /tmp/pwned)\n' > "$cache"
 
-    read -r dns http <<< "$(_ip_load_methods)"
+    IFS='|' read -r dns http <<< "$(_ip_load_methods)"
 
     if [ -z "$dns" ]; then
         echo "  PASS: injection payload is ignored"
@@ -338,7 +338,7 @@ test_new_http_ids_round_trip_via_cache() {
     # well-defined; this matches the real call sites (get_public_ip only
     # saves both IDs when both DNS and HTTP succeeded).
     _ip_save_methods "opendns" "ifconfig"
-    read -r _dns _http <<< "$(_ip_load_methods)"
+    IFS='|' read -r _dns _http <<< "$(_ip_load_methods)"
 
     if [ "$_http" = "ifconfig" ] && [ "$_dns" = "opendns" ]; then
         echo "  PASS: ifconfig survives v1|http| save/load round-trip"
@@ -349,7 +349,7 @@ test_new_http_ids_round_trip_via_cache() {
     fi
 
     _ip_save_methods "opendns" "ident"
-    read -r _dns _http <<< "$(_ip_load_methods)"
+    IFS='|' read -r _dns _http <<< "$(_ip_load_methods)"
     if [ "$_http" = "ident" ] && [ "$_dns" = "opendns" ]; then
         echo "  PASS: ident survives v1|http| save/load round-trip"
         PASS=$((PASS + 1))

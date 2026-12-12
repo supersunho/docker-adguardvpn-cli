@@ -19,12 +19,7 @@ export ADGUARD_SOCKS5_PORT=1080
 export ADGUARD_SHOW_LOG=false
 export ADGUARD_SHOW_LOG_LEVEL=ERROR
 
-# shellcheck source=../scripts/lib/logging.sh
-source "${PROJECT_DIR}/scripts/lib/logging.sh"
-# shellcheck source=../scripts/lib/config.sh
-source "${PROJECT_DIR}/scripts/lib/config.sh"
-# shellcheck source=../scripts/lib/network.sh
-source "${PROJECT_DIR}/scripts/lib/network.sh"
+source "${PROJECT_DIR}/scripts/utils.sh"
 
 PASS=0
 FAIL=0
@@ -121,12 +116,13 @@ test_socks5_curl_invokes_config_without_netrc() {
     local args_file
     args_file="$(mktemp "${TEST_HOME}/curl-args.XXXXXX")"
 
-    # Function definitions take precedence over the external curl binary.
-    curl() {
-        printf '%s\n' "$@" > "$args_file"
-    }
-
-    socks5_curl_get 'https://example.test/ip' >/dev/null
+    cat > "$TEST_HOME/curl" <<'BASH'
+#!/bin/bash
+set -euo pipefail
+printf '%s\n' "$@" > "$ARGS_FILE"
+BASH
+    chmod +x "$TEST_HOME/curl"
+    PATH="$TEST_HOME:$PATH" ARGS_FILE="$args_file" socks5_curl_get 'https://example.test/ip' >/dev/null
 
     if grep -qx -- '--config' "$args_file" && \
         ! grep -Eq -- '^--netrc-file$|^--user$|^-u$' "$args_file"; then

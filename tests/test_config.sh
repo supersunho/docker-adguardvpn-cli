@@ -13,6 +13,16 @@ PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 export HOME="${HOME:-/tmp}"
 
+# These tests assert *defaults*.  A developer shell that sourced .env (or a
+# parent process that exported ADGUARD_*) must not leak values in, or the
+# suite goes red depending on the terminal it was started from.
+while IFS= read -r _exported; do
+    case "$_exported" in
+        ADGUARD_*) unset "$_exported" ;;
+    esac
+done < <(compgen -e)
+unset _exported
+
 source "${PROJECT_DIR}/scripts/lib/logging.sh"
 source "${PROJECT_DIR}/scripts/lib/error_handling.sh"
 source "${PROJECT_DIR}/scripts/lib/config.sh"

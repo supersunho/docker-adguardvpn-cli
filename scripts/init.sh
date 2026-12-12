@@ -267,6 +267,24 @@ _login_output_reports_auth_error() {
         'authentication failed|authentication error|access denied|invalid credentials|unauthorized|session expired|invalid session'
 }
 
+# util-linux script(1) runs the CLI under a pseudo-terminal.  Without a TTY
+# the CLI's console reader fails and logs "get_char" warnings in a tight loop
+# for the whole device-code window (100% CPU and tens of MB of rotated logs),
+# even though the browser flow itself still completes.  Probe once; hosts whose
+# script(1) lacks util-linux flags fall back to a direct run.
+_AUTH_LOGIN_PTY=""
+_auth_login_pty_supported() {
+    if [ -z "${_AUTH_LOGIN_PTY:-}" ]; then
+        if command -v script >/dev/null 2>&1 && \
+           script -qec true /dev/null >/dev/null 2>&1; then
+            _AUTH_LOGIN_PTY=true
+        else
+            _AUTH_LOGIN_PTY=false
+        fi
+    fi
+    [ "$_AUTH_LOGIN_PTY" = true ]
+}
+
 # One device-code login attempt, bounded by the remaining overall budget.
 #
 # Return-code contract (consumed by _oauth_login) — it describes whether the
@@ -289,7 +307,11 @@ _oauth_login_attempt() {
 
     OAUTH_ATTEMPT_AUTH_DENIED=false
 
-    adguardvpn-cli login > "$temp_file" 2>&1 &
+    if _auth_login_pty_supported; then
+        script -qec "adguardvpn-cli login" /dev/null > "$temp_file" 2>&1 &
+    else
+        adguardvpn-cli login > "$temp_file" 2>&1 &
+    fi
     local login_pid=$!
 
     tail -f "$temp_file" 2>/dev/null &
