@@ -911,13 +911,17 @@ jobs:
                   RELEASE_ID: ${{ steps.github-release.outputs.id }}
                   PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
                   MAKE_LATEST: ${{ needs.prepare.outputs.publish_latest }}
+                  RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
               run: |
                   set -euo pipefail
                   # Publish the exact release that received the digest assets. Using the
                   # action output ID avoids a second tag lookup while an untagged draft is
                   # being finalized and preserves the stable/latest policy from prepare.
+                  # The draft is created untagged, so name the tag explicitly: without it
+                  # the release keeps its generated untagged name after publishing.
                   gh api --method PATCH \
                     "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+                    -F tag_name="$RELEASE_TAG" \
                     -F draft=false \
                     -F prerelease="$PRERELEASE" \
                     -F make_latest="$MAKE_LATEST" >/dev/null
