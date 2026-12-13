@@ -917,8 +917,9 @@ jobs:
                   # Publish the exact release that received the digest assets. Using the
                   # action output ID avoids a second tag lookup while an untagged draft is
                   # being finalized and preserves the stable/latest policy from prepare.
-                  # The draft is created untagged, so name the tag explicitly: without it
-                  # the release keeps its generated untagged name after publishing.
+                  # A draft does not create the git tag, so name it explicitly when
+                  # publishing; without tag_name the release keeps its generated
+                  # untagged name even though the create step supplied a tag.
                   gh api --method PATCH \
                     "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
                     -F tag_name="$RELEASE_TAG" \

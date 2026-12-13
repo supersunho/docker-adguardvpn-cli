@@ -170,6 +170,9 @@ _IP_METHOD_FILE="${HOME}/.local/share/adguardvpn-cli/ip_method.txt"
 # Usage: _ip_save_methods <dns_id> <http_id>
 #   dns_id:  allowlisted DNS method ID, or empty
 #   http_id: allowlisted HTTP method ID, or empty
+#   Runs in a subshell on purpose: its `umask 077` must not leak into the
+#   caller's process. Returns 1 on failure; the cache is optional, so callers
+#   log a warning and continue with in-memory state.
 _ip_save_methods() (
     local dns_id="${1:-}" http_id="${2:-}"
     local dir

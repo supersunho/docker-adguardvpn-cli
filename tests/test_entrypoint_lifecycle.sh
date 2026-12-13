@@ -24,6 +24,13 @@ FAIL=0
 # =============================================================================
 
 # Test 1: supervise_vpn function is defined in the entrypoint
+# Print the source of a top-level function from the entrypoint. Closing braces
+# of top-level functions sit at column 0, so this stops at the first one.
+_extract_function() {
+    local file="$1" name="$2"
+    awk -v head="${name}() {" '$0 == head { inside = 1 } inside { print } inside && $0 == "}" { exit }' "$file"
+}
+
 test_supervise_vpn_function_exists() {
     local entrypoint="${PROJECT_DIR}/scripts/docker-entrypoint.sh"
 
@@ -39,8 +46,10 @@ test_supervise_vpn_function_exists() {
 # Test 2: supervise_vpn checks semantic VPN status
 test_supervise_vpn_checks_status() {
     local entrypoint="${PROJECT_DIR}/scripts/docker-entrypoint.sh"
+    local body
+    body=$(_extract_function "$entrypoint" "supervise_vpn")
 
-    if grep -q 'check_vpn_health' "$entrypoint"; then
+    if printf '%s\n' "$body" | grep -q 'check_vpn_health'; then
         echo "  PASS: supervise_vpn checks parsed VPN status"
         PASS=$((PASS + 1))
     else
@@ -54,8 +63,13 @@ test_supervise_vpn_uses_signal_sleep() {
     local entrypoint="${PROJECT_DIR}/scripts/docker-entrypoint.sh"
 
     # Must use "sleep N & wait $!" pattern (not bare "sleep N")
-    # so that signals are delivered immediately
-    if grep -Fq "sleep \"\$sleep_for\" &" "$entrypoint" && grep -Fq 'wait "$!"' "$entrypoint"; then
+    # so that signals are delivered immediately. Scope the grep to the
+    # supervise_vpn body so an unrelated wait elsewhere cannot satisfy it.
+    local body sleep_pat
+    body=$(_extract_function "$entrypoint" "supervise_vpn")
+    sleep_pat="sleep \"\$sleep_for\" &"
+    if printf '%s\n' "$body" | grep -Fq "$sleep_pat" && \
+       printf '%s\n' "$body" | grep -Fq 'wait "$!"'; then
         echo "  PASS: supervise_vpn uses signal-responsive sleep pattern"
         PASS=$((PASS + 1))
     else
@@ -1241,8 +1255,13 @@ run_grace_recorder() {
     local grace_value="$2"
     write_grace_runner "$test_dir" "$grace_value"
     local runner="${test_dir}/run_grace.sh"
-    local raw
-    raw=$(timeout 15 bash "$runner" 2>/dev/null || true)
+    local raw timeout_bin
+    timeout_bin=$(type -P timeout 2>/dev/null || true)
+    if [ -n "$timeout_bin" ]; then
+        raw=$("$timeout_bin" 15 bash "$runner" 2>/dev/null || true)
+    else
+        raw=$(bash "$runner" 2>/dev/null || true)
+    fi
     # Extract only the segment between markers so any stray output is excluded.
     local between
     between=$(printf '%s' "$raw" | sed -n '/^GRACE_LOG_START$/,/^GRACE_LOG_END$/p' | sed '1d;$d')

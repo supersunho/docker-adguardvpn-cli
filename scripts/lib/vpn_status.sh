@@ -22,19 +22,16 @@ check_adguard_vpn_status() {
         return 1
     fi
 
-    local status timeout_s=5
-    if declare -F rc_cli_run >/dev/null; then
-        ## rc_cli_run already runs the CLI under GNU timeout; feed it the
-        ## remaining startup budget instead of wrapping a shell function in
-        ## another timeout.
-        if (( _probe_deadline_us )); then
-            timeout_s=$(startup_remaining 5) || return 1
-            ## rc_cli_run accepts whole seconds only; round up so a sub-second
-            ## budget still runs the check (bounded by the post-call deadline).
-            timeout_s=${timeout_s%%.*}
-            [ "$timeout_s" -ge 1 ] || timeout_s=1
-        fi
-        status=$(rc_cli_run "$timeout_s" status 2>/dev/null) || return 1
+    local status
+    if (( _probe_deadline_us )); then
+        ## A startup deadline is live: give timeout(1) the exact fractional
+        ## budget through run_startup_probe.  rc_cli_run takes whole seconds,
+        ## so 1.9s became 1s and killed a CLI that answered at 1.5s; its 2s
+        ## kill-after also let a TERM-ignoring CLI overshoot the grace.  The
+        ## 5s cap keeps one hung status call from consuming a long grace.
+        status=$(run_startup_probe --cap 5 adguardvpn-cli status 2>/dev/null) || return 1
+    elif declare -F rc_cli_run >/dev/null; then
+        status=$(rc_cli_run 5 status 2>/dev/null) || return 1
     else
         status=$(run_startup_probe adguardvpn-cli status 2>/dev/null) || return 1
     fi
@@ -56,7 +53,13 @@ check_adguard_vpn_status() {
     return 1
 }
 
+# Usage: check_vpn_health [socks_probe_timeout_seconds]
+#   The optional bound applies to each SOCKS egress HTTP request (default 2s,
+#   sized so the compose healthcheck's five services stay under its 15s
+#   timeout). The steady-state supervisor passes a larger bound because it
+#   ticks once a minute.
 check_vpn_health() {
+    local _socks_probe_timeout_s="${1:-2}"
     if ! is_socks_mode; then
         check_adguard_vpn_status
         return $?
@@ -65,11 +68,12 @@ check_vpn_health() {
         log ERROR "SOCKS5 proxy port is not listening"
         return 1
     fi
-    local proxy_ip
-    local _socks_probe_timeout_s=2
-    if ! proxy_ip=$(ks_detect_ip_consistent 2>/dev/null) || ! _is_valid_ipv4 "$proxy_ip"; then
+    # Call directly and read KS_PROBE_IP rather than capturing stdout: a
+    # command substitution would run the detector in a subshell, losing its
+    # lock/fallback state and hiding its warnings.
+    if ! ks_detect_ip_consistent >/dev/null || ! _is_valid_ipv4 "${KS_PROBE_IP:-}"; then
         log ERROR "SOCKS5 proxy egress probe failed"
         return 1
     fi
-    log DEBUG "SOCKS5 proxy egress is healthy (${proxy_ip})"
+    log DEBUG "SOCKS5 proxy egress is healthy (${KS_PROBE_IP})"
 }

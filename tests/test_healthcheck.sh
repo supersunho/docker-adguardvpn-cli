@@ -47,7 +47,7 @@ fi
 cat > "$TEST_HOME/probes.sh" <<'BASH'
 check_adguard_vpn_status() { [[ $ADGUARD_CONNECTION_TYPE == TUN ]]; }
 ks_socks_port_listening() { [[ $listener == open && ! -f "$HOME/slept" ]]; }
-ks_detect_ip_consistent() { echo "$egress"; [[ $egress != ERROR ]]; }
+ks_detect_ip_consistent() { KS_PROBE_IP="$egress"; echo "$egress"; [[ $egress != ERROR ]]; }
 BASH
 source "$TEST_HOME/probes.sh"
 

@@ -35,13 +35,11 @@ trap _ks_shutdown TERM INT
 KS_REAL_IP="${1:-$REAL_IP_BEFORE_VPN}"
 KS_BASELINE_HTTP_ID="${2:-}"
 if [[ -z $KS_BASELINE_HTTP_ID ]]; then
-    log ERROR "Missing baseline HTTP method. Usage: $0 <real_ip_before_vpn> <http_method>"
-    exit 1
+    die "Missing baseline HTTP method. Usage: $0 <real_ip_before_vpn> <http_method>"
 fi
 
 if [ -z "$KS_REAL_IP" ]; then
-    log ERROR "Real IP not provided. Usage: $0 <real_ip_before_vpn> <http_method>"
-    exit 1
+    die "Real IP not provided. Usage: $0 <real_ip_before_vpn> <http_method>"
 fi
 
 log INFO "Kill switch starting — real IP: ${KS_REAL_IP}"

@@ -143,11 +143,13 @@ supervise_vpn() {
             log ERROR "VPN startup grace period expired"
             return 1
         fi
-        if check_vpn_health; then
-            if (( _probe_deadline_us )) && ! startup_remaining >/dev/null; then
-                log ERROR "VPN startup grace period expired"
-                return 1
-            fi
+        # Success wins even when the health probe itself ran past the deadline:
+        # the grace bounds waiting, not an already healthy tunnel. During startup
+        # the SOCKS probe stays at 2s; the steady-state minute tick may wait
+        # longer for a slow proxy egress probe.
+        local health_bound=2
+        (( _probe_deadline_us )) || health_bound=10
+        if check_vpn_health "$health_bound"; then
             _probe_deadline_us=0
             sleep_for=60
         elif (( _probe_deadline_us )); then
@@ -325,7 +327,9 @@ if [ "${ADGUARD_USE_KILL_SWITCH,,}" = "true" ]; then
         if [ -n "$REAL_IP" ] && [ "$REAL_IP" != "ERROR" ]; then
             break
         fi
-        [ "$_attempt" -lt 3 ] && sleep 5
+        if [ "$_attempt" -lt 3 ]; then
+            sleep 5 & wait "$!"
+        fi
     done
 
     if [ "$REAL_IP" = "ERROR" ] || [ -z "$REAL_IP" ]; then

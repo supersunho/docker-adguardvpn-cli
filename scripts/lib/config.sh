@@ -175,11 +175,11 @@ _config_define_schema() {
 
     _config_add "ADGUARD_MAX_WAIT_TIME" \
         "positive_int" "60" \
-        "Maximum wait time in seconds for the AdGuard VPN log file and, when enabled, kill-switch tunnel activation"
+        "Maximum wait in seconds for kill-switch tunnel activation and, when ADGUARD_SHOW_LOG=true, the background log file wait; the tunnel deadline includes CLI checks, IP probes and polling delays, and monitoring starts without waiting for logs"
 
     _config_add "ADGUARD_VPN_STARTUP_GRACE_SECONDS" \
         "bounded_int" "30" \
-        "Seconds to allow the VPN tunnel to establish before the status supervisor treats a not-connected check as failure" \
+        "Status-supervisor startup grace period when the kill switch is disabled (ignored when it is enabled); includes CLI and HTTP probe time, 0 performs one immediate check and then checks every minute after the first success" \
         "0,600"
 
     _config_add "ADGUARD_PREVENTIVE_FIREWALL" \

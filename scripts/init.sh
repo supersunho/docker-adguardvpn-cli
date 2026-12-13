@@ -272,17 +272,19 @@ _login_output_reports_auth_error() {
 # for the whole device-code window (100% CPU and tens of MB of rotated logs),
 # even though the browser flow itself still completes.  Probe once; hosts whose
 # script(1) lacks util-linux flags fall back to a direct run.
-_AUTH_LOGIN_PTY=""
+# Cached tri-state probe result: empty = not probed yet, true = util-linux
+# script(1) available, false = direct fallback.
+_AUTH_LOGIN_PTY_SUPPORTED=""
 _auth_login_pty_supported() {
-    if [ -z "${_AUTH_LOGIN_PTY:-}" ]; then
+    if [ -z "${_AUTH_LOGIN_PTY_SUPPORTED:-}" ]; then
         if command -v script >/dev/null 2>&1 && \
            script -qec true /dev/null >/dev/null 2>&1; then
-            _AUTH_LOGIN_PTY=true
+            _AUTH_LOGIN_PTY_SUPPORTED=true
         else
-            _AUTH_LOGIN_PTY=false
+            _AUTH_LOGIN_PTY_SUPPORTED=false
         fi
     fi
-    [ "$_AUTH_LOGIN_PTY" = true ]
+    [ "$_AUTH_LOGIN_PTY_SUPPORTED" = true ]
 }
 
 # One device-code login attempt, bounded by the remaining overall budget.

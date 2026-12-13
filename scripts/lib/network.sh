@@ -50,13 +50,23 @@ startup_remaining() {
     fi
 }
 
+## Usage: run_startup_probe [--cap SECONDS] <command> [args...]
+## Runs the command under the startup deadline with the exact (fractional)
+## remaining budget and a 0.1s kill-after.  --cap limits one probe so a hung
+## command cannot consume a long grace period; without a deadline the command
+## runs as-is.
 run_startup_probe() {
+    local cap=0
+    if [ "${1-}" = "--cap" ] && [ -n "${2-}" ]; then
+        cap=$2
+        shift 2
+    fi
     if (( ! _probe_deadline_us )); then
         "$@"
         return $?
     fi
     local remaining timeout_bin
-    remaining=$(startup_remaining 0) || return 124
+    remaining=$(startup_remaining "$cap") || return 124
     # Resolve the binary, not a shell function: sourcing init.sh installs a
     # timeout() wrapper for the CLI process group, and that wrapper must not
     # receive probe deadlines.

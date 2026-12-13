@@ -87,7 +87,7 @@ PASS=0
 FAIL=0
 
 begin_case() {
-    _AUTH_LOGIN_PTY=""
+    _AUTH_LOGIN_PTY_SUPPORTED=""
     : > "$HOME/login_calls"
     : > "$HOME/script_calls"
     rm -f "$HOME/failures"

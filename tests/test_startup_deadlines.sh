@@ -63,4 +63,65 @@ KS_BASELINE_HTTP_ID=""
 echo 'ks_socks_port_listening() { return 0; }' >> "$scratch/supervisor.sh"
 source "$scratch/supervisor.sh"
 expect_deadline supervise_vpn curl
+
+# --- status probe budget -----------------------------------------------------
+# check_adguard_vpn_status must spend the exact fractional remaining budget.
+# Rounding 1.9s down to 1s killed a CLI that answered at 1.5s, and a 2s
+# kill-after let a TERM-ignoring CLI run past the grace.
+status_bin="$scratch/status-bin"
+mkdir -p "$status_bin"
+cat > "$status_bin/timeout" <<'BASH'
+#!/bin/bash
+printf '%s\n' "$@" > "$HOME/status_timeout_args"
+case "${1-}" in
+    --kill-after=*) shift 2 ;;
+    -k) shift 3 ;;
+esac
+exec "$@"
+BASH
+cat > "$status_bin/adguardvpn-cli" <<'BASH'
+#!/bin/bash
+echo Connected
+BASH
+chmod +x "$status_bin/timeout" "$status_bin/adguardvpn-cli"
+saved_path=$PATH
+PATH="$status_bin:$PATH"
+_probe_deadline_us=$(( $(startup_now_us) + 1900000 ))
+if ! check_adguard_vpn_status >/dev/null 2>&1; then
+    echo "FAIL: a 1.9s status budget rejected a healthy CLI"
+    exit 1
+fi
+budget=$(sed -n '2p' "$scratch/status_timeout_args")
+kill_after=$(sed -n '1p' "$scratch/status_timeout_args")
+if [ "$kill_after" != "--kill-after=0.1" ] ||
+    ! awk -v b="$budget" 'BEGIN {exit !(b >= 1.5 && b < 2.0)}'; then
+    echo "FAIL: fractional status budget was not preserved (${budget:-missing}, ${kill_after:-missing})"
+    exit 1
+fi
+
+# A CLI that ignores TERM must die within the grace plus the 0.1s kill-after,
+# not the reconnect helper's 2s kill-after.
+cat > "$status_bin/adguardvpn-cli" <<'BASH'
+#!/bin/bash
+trap '' TERM
+sleep 5 >/dev/null 2>&1
+BASH
+chmod +x "$status_bin/adguardvpn-cli"
+# Keep the hung CLI first on PATH but drop the timeout stub so the real
+# timeout(1) enforces the kill-after.
+rm "$status_bin/timeout"
+PATH="$status_bin:$saved_path"
+_probe_deadline_us=$(( $(startup_now_us) + 1000000 ))
+budget_start=$EPOCHREALTIME
+if check_adguard_vpn_status >/dev/null 2>&1; then
+    echo "FAIL: a hung status CLI was reported healthy"
+    exit 1
+fi
+budget_end=$EPOCHREALTIME
+if ! awk -v s="$budget_start" -v e="$budget_end" 'BEGIN {exit !(e - s < 2.0)}'; then
+    echo "FAIL: a TERM-ignoring CLI overshot the status deadline"
+    exit 1
+fi
+_probe_deadline_us=0
+
 echo "PASS: startup deadlines bound TUN and SOCKS probes"
