@@ -256,7 +256,7 @@ Use Docker Engine with the Compose v2 plugin. TUN mode requires a Linux host tha
 | `ADGUARD_SHOW_HINTS` | Show CLI usage hints | `on` | `on` / `off` |
 | `ADGUARD_SHOW_NOTIFICATIONS` | Show desktop notifications | `on` | `on` / `off` |
 | `ADGUARD_SHOW_LOG` | Master switch for container log output (false = silent, except critical messages like OAuth URL) | `true` | `true` / `false` |
-| `ADGUARD_SHOW_LOG_LEVEL` | Container log level filter | `INFO` | `DEBUG` / `INFO` / `WARN` / `ERROR` |
+| `ADGUARD_SHOW_LOG_LEVEL` | Log level filter for container logs and the forwarded AdGuard VPN CLI `app.log` (OAuth URL and other `log_force` messages are always shown; unrecognized formats fail open) | `INFO` | `DEBUG` / `INFO` / `WARN` / `ERROR` |
 | `ADGUARD_SHOW_SUMMARY` | Show kill switch periodic summary in container logs | `true` | `true` / `false` |
 | `ADGUARD_MAX_WAIT_TIME` | Maximum wait time in seconds for the AdGuard VPN log file and, when enabled, kill-switch tunnel activation | `60` | Positive integer |
 | **Build-time only** _(not honored at runtime)_ | | | |
@@ -270,6 +270,7 @@ Use Docker Engine with the Compose v2 plugin. TUN mode requires a Linux host tha
 > - **`ADGUARD_USE_KILL_SWITCH_CHECK_INTERVAL`**: A very short check interval is not recommended.
 > - **`ADGUARD_USE_KILL_SWITCH_SOCKS_CHECK_INTERVAL`**: Leave it unset or empty to inherit the global interval. A non-empty invalid value fails configuration validation at startup.
 > - **`ADGUARD_MAX_WAIT_TIME`** applies independently to tunnel activation and, when `ADGUARD_SHOW_LOG=true`, the background log file wait. The tunnel deadline includes CLI checks, IP probes and polling delays. Monitoring starts without waiting for logs.
+> - **`ADGUARD_SHOW_LOG_LEVEL`** filters both container log messages and the AdGuard VPN CLI `app.log` stream forwarded to Docker logs. Multi-line records inherit the level of their header line (so an `ERROR` body stays visible). Unrecognized timestamped header formats fail open: a line with a date-like prefix (`DD.MM.YYYY`, `YYYY-MM-DD`, `YYYY/MM/DD`, `DD-MM-YYYY`, with optional time), a month-name timestamp (`Dec 13 05:00:00`), or a 10–13 digit epoch timestamp (optionally fractional, followed by whitespace or `[`) that does not match the known header format — including leading-whitespace or ANSI CSI-prefixed variants — is shown rather than dropped. `ADGUARD_SHOW_LOG=false` disables the forwarded stream entirely. OAuth instructions and URLs use `log_force` and are always shown.
 > - **`ADGUARD_VPN_STARTUP_GRACE_SECONDS`** gives the supervisor 30 seconds by default (0–600) to obtain its first healthy result, including time spent on probes. Set `0` for one immediate check without startup retries. After the first success, the supervisor checks every minute and exits on failure.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>

@@ -1,0 +1,12 @@
+13.12.2026 05:11:02.290038 INFO  [11] NETWORK_MONITORING init_routing_table: Routing table loaded via Netlink
+13.12.2026 05:11:02.363761 INFO  [12] BackendConfigFetcher get_config_async: Successfully processed DoH servers, caching them
+13.12.2026 05:10:39.598999 WARN  [11] BackendConfigFetcher operator(): Failed to request the DoH servers from https://storage.googleapis.com/agv-whoami/backend.txt with error: HTTP protocol error. Internal error
+13.12.2026 05:11:02.789475 ERROR [12] UDP_SOCKET udp_socket_create_inner: [http3-conn-6] [id=1/[2606:4700::6812:13ac]:443] Failed to set socket destination: Network unreachable (101)
+13.12.2026 05:11:03.108128 INFO  [10] CLI_APP CliApp: Start CLI App
+13.12.2026 05:11:03.539148 DEBUG [25] EVLOOP vpn_event_loop_run: [0] ...
+13.12.2026 05:11:03.539308 DEBUG [25] ROUTING_TABLE reload: Loaded 2 IPv4 and 0 IPv6 routes
+13.12.2026 05:11:03.394607 ERROR [25] CLI_APP ~CliApp: 
+Command finished with error:
+
+	> You are not logged in
+
