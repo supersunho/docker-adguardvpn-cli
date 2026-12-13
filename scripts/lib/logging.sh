@@ -138,3 +138,128 @@ log_force() {
 
     echo "[${timestamp}] [${level_upper}] [${caller_name}] ${message}" >&2
 }
+
+# =============================================================================
+# AdGuard VPN CLI log-stream filter
+# =============================================================================
+#
+# The official AdGuard VPN CLI writes its own app.log.  docker-entrypoint.sh
+# tails that file into the container output, so ADGUARD_SHOW_LOG_LEVEL must be
+# applied to the CLI's level field, not to the text of a line.  This filter
+# reads the stream line by line and writes only the records that pass.
+#
+# Verified header format (AdGuard VPN CLI v1.8.3):
+#   DD.MM.YYYY HH:MM:SS.ffffff LEVEL [pid] MODULE ...
+# e.g. "13.12.2026 05:00:12.375660 INFO  [10] NETWORK_MONITORING ..."
+#
+# Policy:
+#   - Known level header: show when its level >= the threshold.
+#     TRACE/DEBUG=0, INFO=1, WARN/WARNING=2, ERROR=3, FATAL/CRITICAL=4.
+#     Level tokens are compared case-insensitively.
+#   - Header-like line with an unknown level token, or a timestamped line in a
+#     format this filter does not recognize (date-only or date-time prefixes
+#     such as DD.MM.YYYY, YYYY-MM-DD, YYYY/MM/DD, DD-MM-YYYY, month-name
+#     timestamps, and 10-13 digit epoch timestamps, with optional leading '['
+#     and whitespace or ANSI CSI): fail open (show it and treat its following
+#     lines as shown) so a new CLI format is never hidden.  The patterns are
+#     prefix-based, so ordinary indented INFO body text still inherits the
+#     previous record's decision.
+#   - Any other line is a continuation of the previous record and inherits its
+#     show/hide decision.  This keeps multi-line error bodies together and
+#     hides multi-line INFO bodies.  An orphan line before any header is shown.
+#   - ANSI CSI sequences (including ':' parameters) and a trailing CR are
+#     ignored for matching only; the original line bytes are written unchanged.
+#   - The final partial line (no trailing newline) is emitted without adding a
+#     newline.  EOF is normal and always returns 0.
+#
+# Usage:
+#   log_filter_stream [threshold]
+#     threshold: optional level name; defaults to ADGUARD_SHOW_LOG_LEVEL, then
+#                INFO.  stdin is the CLI app.log stream; stdout receives the
+#                original lines that pass.  The source file is never modified.
+#     Called as: tail -F ... | log_filter_stream
+#     or:        tail -F ... > >(log_filter_stream)
+#
+# The body uses Bash builtins only (no per-line grep/awk or command
+# substitution), so it keeps up with a live tail and adds no buffering delay
+# beyond line assembly.  The level mapping is inlined deliberately: a subshell
+# per header made a 20k-line stream take ~26s instead of under a second.
+
+log_filter_stream() {
+    local threshold_raw="${1:-${ADGUARD_SHOW_LOG_LEVEL:-INFO}}"
+    local threshold
+
+    # Map the threshold once, before the read loop.
+    case "${threshold_raw,,}" in
+        trace|debug)    threshold=0 ;;
+        info)           threshold=1 ;;
+        warn|warning)   threshold=2 ;;
+        error)          threshold=3 ;;
+        fatal|critical) threshold=4 ;;
+        *)              threshold=1 ;;
+    esac
+
+    # Kept in variables: the ERE contains ';' and brackets that are awkward
+    # to inline in [[ =~ ]].
+    local header_re='^[[:space:]]*[0-9]{2}\.[0-9]{2}\.[0-9]{4}[[:space:]]+[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}[[:space:]]+([A-Za-z]+)[[:space:]]+\[[0-9]+\]'
+    local header_like_re='^[[:space:]]*(\[?([0-9]{4}[-/.][0-9]{2}[-/.][0-9]{2}|[0-9]{2}[-/.][0-9]{2}[-/.][0-9]{4})([T[:space:]][0-9]{2}:[0-9]{2}:[0-9]{2})?|\[?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[[:space:]]+[0-9]{1,2}[[:space:]]+[0-9]{2}:[0-9]{2}:[0-9]{2}|\[?[0-9]{10,13}(\.[0-9]+)?\]?([[:space:]]|\[))'
+    local ansi_re=$'\x1b\\[[0-9:;<=>?]*[ -/]*[@-~]'
+
+    local line="" match="" token="" level=99
+    local show=1            # fail open before the first record
+    local had_newline=1
+
+    while true; do
+        if IFS= read -r line; then
+            had_newline=1
+        elif [ -n "$line" ]; then
+            # Final partial line: process it without inventing a newline.
+            had_newline=0
+        else
+            break
+        fi
+
+        # Strip ANSI CSI sequences and a trailing CR for matching only.
+        # The cheap CR/ESC tests avoid the ANSI regex on ordinary lines.
+        match="$line"
+        if [[ "$match" == *$'\r' ]]; then
+            match="${match%$'\r'}"
+        fi
+        if [[ "$match" == *$'\x1b'* ]]; then
+            while [[ "$match" =~ $ansi_re ]]; do
+                match="${match/"${BASH_REMATCH[0]}"/}"
+            done
+        fi
+
+        if [[ "$match" =~ $header_re ]]; then
+            token="${BASH_REMATCH[1]}"
+            case "${token,,}" in
+                trace|debug)    level=0 ;;
+                info)           level=1 ;;
+                warn|warning)   level=2 ;;
+                error)          level=3 ;;
+                fatal|critical) level=4 ;;
+                *)              level=99 ;;  # unknown level: fail open
+            esac
+            if [ "$level" -ge "$threshold" ]; then
+                show=1
+            else
+                show=0
+            fi
+        elif [[ "$match" =~ $header_like_re ]]; then
+            # Timestamped line in a format this filter does not recognize:
+            # fail open rather than silently dropping a new CLI format.
+            show=1
+        fi
+
+        if [ "$show" -eq 1 ]; then
+            if [ "$had_newline" -eq 1 ]; then
+                printf '%s\n' "$line"
+            else
+                printf '%s' "$line"
+            fi
+        fi
+    done
+
+    return 0
+}

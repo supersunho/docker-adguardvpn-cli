@@ -9,6 +9,9 @@ set -uo pipefail
 #   - a host whose script(1) lacks util-linux flags falls back to a direct run
 #   - a transient CLI failure is retried and can succeed
 #   - a login-window timeout is not retried
+#   - the OAuth URL/banner remains visible with ADGUARD_SHOW_LOG=false and
+#     ADGUARD_SHOW_LOG_LEVEL=ERROR (log_force bypasses quiet logging)
+#   - scripts/init.sh still routes the OAuth banner and URL through log_force
 #
 # Usage: bash tests/test_oauth_login.sh
 
@@ -53,6 +56,11 @@ case "${LOGIN_MODE:-success}" in
         ;;
     hang)
         exec sleep 60
+        ;;
+    url)
+        echo 'Open this link: https://auth.adguard.io/device_code?user_code=TEST-CODE'
+        sleep 2
+        exit 0
         ;;
     *)
         exit 0
@@ -152,6 +160,100 @@ test_timeout_is_not_retried() {
     fi
 }
 
+# The device-code URL is critical output: it must survive
+# ADGUARD_SHOW_LOG=false and ADGUARD_SHOW_LOG_LEVEL=ERROR.  This drives the
+# real _oauth_login_attempt/_oauth_login code with a mock CLI that prints a
+# URL, so it exercises log_force() rather than a test-only banner.
+test_oauth_url_visible_with_logs_disabled() {
+    begin_case
+    install_script_stub incompatible
+    local out="$HOME/oauth_url_out"
+    local rc=0
+
+    LOGIN_MODE=url _oauth_login > "$out" 2>&1 || rc=$?
+
+    # A normal log() call must still be suppressed by the same settings,
+    # including ERROR: ADGUARD_SHOW_LOG=false is the master switch.
+    log INFO "oauth-test-hidden-info" >> "$out" 2>&1
+    log ERROR "oauth-test-hidden-error" >> "$out" 2>&1
+
+    if [ "$rc" -eq 0 ] && \
+       grep -Fq 'OPEN THIS LINK IN YOUR BROWSER:' "$out" && \
+       grep -Fq 'https://auth.adguard.io/device_code?user_code=TEST-CODE' "$out" && \
+       grep -Fq 'WEB AUTHENTICATION REQUIRED' "$out" && \
+       ! grep -Fq 'oauth-test-hidden-info' "$out" && \
+       ! grep -Fq 'oauth-test-hidden-error' "$out"; then
+        echo "  PASS: OAuth URL/banner is visible under quiet logging"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: OAuth URL/banner was hidden under quiet logging (rc=${rc})"
+        echo "   Output: $(tr '\n' '|' < "$out")"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+# Direct log_force() check, independent of the login flow.
+test_log_force_bypasses_quiet_logging() {
+    local out="$HOME/log_force_out"
+
+    (
+        ADGUARD_SHOW_LOG=false
+        ADGUARD_SHOW_LOG_LEVEL=ERROR
+        log INFO "log-force-test-hidden"
+        log_force INFO "log-force-test-visible"
+    ) > "$out" 2>&1
+
+    if grep -Fq 'log-force-test-visible' "$out" && \
+       ! grep -Fq 'log-force-test-hidden' "$out"; then
+        echo "  PASS: log_force() bypasses quiet logging"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: log_force() did not bypass quiet logging"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+# Level filtering with the master switch on: INFO hidden at ERROR, ERROR shown,
+# and log_force() still bypasses the level filter.
+test_log_level_matrix_with_master_switch() {
+    local out="$HOME/log_level_matrix_out"
+
+    (
+        ADGUARD_SHOW_LOG=true
+        ADGUARD_SHOW_LOG_LEVEL=ERROR
+        log INFO "level-test-hidden-info"
+        log ERROR "level-test-visible-error"
+        log_force INFO "level-test-forced-info"
+    ) > "$out" 2>&1
+
+    if grep -Fq 'level-test-visible-error' "$out" && \
+       grep -Fq 'level-test-forced-info' "$out" && \
+       ! grep -Fq 'level-test-hidden-info' "$out"; then
+        echo "  PASS: ERROR level shows ERROR, hides INFO, keeps log_force"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: ERROR level matrix changed"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+# Structural guard: the real OAuth output in scripts/init.sh must keep using
+# log_force, otherwise a future refactor could silently hide the URL.
+test_init_oauth_output_uses_log_force() {
+    local init="${PROJECT_DIR}/scripts/init.sh"
+
+    # shellcheck disable=SC2016 # literal source pattern, not shell expansion
+    if grep -Fq 'log_force INFO "  OPEN THIS LINK IN YOUR BROWSER:"' "$init" && \
+       grep -Fq 'log_force INFO "  ${device_url}"' "$init" && \
+       grep -Fq 'log_force INFO "      WEB AUTHENTICATION REQUIRED"' "$init"; then
+        echo "  PASS: init.sh routes the OAuth banner/URL through log_force"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: init.sh OAuth banner/URL is not routed through log_force"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 echo "=========================================="
 echo " Browser login tests"
 echo "=========================================="
@@ -160,6 +262,10 @@ test_uses_pty_when_available
 test_falls_back_without_util_linux
 test_retries_transient_failure
 test_timeout_is_not_retried
+test_oauth_url_visible_with_logs_disabled
+test_log_force_bypasses_quiet_logging
+test_log_level_matrix_with_master_switch
+test_init_oauth_output_uses_log_force
 echo ""
 echo " Results: ${PASS} passed, ${FAIL} failed (oauth login)"
 echo "=========================================="

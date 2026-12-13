@@ -278,15 +278,17 @@ follow_vpn_log() {
         if [ "${ADGUARD_SHOW_LOG_LEVEL,,}" = "debug" ]; then
             exec tail -F --pid="$$" "$LOG_FILE"
         fi
-        exec tail -F --pid="$$" "$LOG_FILE" > >(grep --line-buffered -viE '(debug|trace)')
+        exec tail -F --pid="$$" "$LOG_FILE" > >(log_filter_stream)
     fi
     log WARN "Continuing without AdGuard VPN log tail"
 }
 
+# BEGIN ADGUARD_SHOW_LOG gate
 if [ "${ADGUARD_SHOW_LOG,,}" = "true" ]; then
     follow_vpn_log &
     TAIL_PID=$!
 fi
+# END ADGUARD_SHOW_LOG gate
 
 # =============================================================================
 # Kill Switch Setup

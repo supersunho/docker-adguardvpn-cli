@@ -8,8 +8,8 @@ set -euo pipefail
 # ADGUARD_USE_KILL_SWITCH=false (where previously there was nothing
 # to wait on and the container exited immediately).
 #
-# Structural tests verify source code patterns; functional tests
-# run supervise_vpn() in isolation with stubs.
+# Lifecycle tests run extracted functions with stubs; the remaining
+# structural checks cover configuration wiring and lifecycle invariants.
 #
 # Usage:  bash tests/test_entrypoint_lifecycle.sh
 
@@ -515,6 +515,398 @@ RUNNER
     fi
 }
 
+# Helpers for the behavior-based log-forwarding tests below.  They run the
+# real follow_vpn_log()/_cleanup_and_exit() extracted from the entrypoint, with
+# a stub tail on PATH, so the assertions exercise behavior instead of source
+# text.
+write_tail_stub() {
+    local bin="$1"
+
+    mkdir -p "$bin"
+    cat > "${bin}/tail" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" > "$TAIL_ARGS_FILE"
+for arg in "$@"; do
+    case "$arg" in
+        --pid=*)
+            if [ "${arg#--pid=}" = "${EXPECTED_PID:-}" ]; then
+                printf 'PID_OK=1\n' >> "$TAIL_ARGS_FILE"
+            fi
+            ;;
+    esac
+done
+cat "$STUB_TAIL_STREAM"
+STUB
+    chmod +x "${bin}/tail"
+}
+
+write_follow_runner() {
+    local test_dir="$1" mode="$2"
+    local runner="${test_dir}/run-follow.sh"
+
+    cat > "$runner" << RUNNER
+#!/bin/bash
+set -uo pipefail
+export PATH="${test_dir}/bin:\${PATH}"
+export LOG_FILE="${test_dir}/app.log"
+export ADGUARD_SHOW_LOG=false
+export ADGUARD_SHOW_LOG_LEVEL="${mode}"
+export ADGUARD_MAX_WAIT_TIME=1
+export TAIL_ARGS_FILE="${test_dir}/tail.args"
+export STUB_TAIL_STREAM="${test_dir}/stream"
+export FILTER_CALLED="${test_dir}/filter.called"
+export FILTER_DONE="${test_dir}/filter.done"
+export EXPECTED_PID="\$\$"
+echo "\$\$" > "${test_dir}/runner.pid"
+source "${PROJECT_DIR}/scripts/lib/logging.sh"
+eval "\$(declare -f log_filter_stream | sed '1s/log_filter_stream/real_log_filter_stream/')"
+if [ "${mode}" = "warn" ]; then
+    log_filter_stream() {
+        local rc=0
+        echo CALLED >> "\$FILTER_CALLED"
+        real_log_filter_stream || rc=\$?
+        if ! { printf '%s\n' "\$rc" > "\${FILTER_DONE}.tmp" && \
+               mv "\${FILTER_DONE}.tmp" "\$FILTER_DONE"; }; then
+            rc=1
+        fi
+        return "\$rc"
+    }
+else
+    log_filter_stream() { echo CALLED >> "\$FILTER_CALLED"; cat > /dev/null; }
+fi
+source <(sed -n '/^follow_vpn_log() {/,/^}/p' "${PROJECT_DIR}/scripts/docker-entrypoint.sh")
+follow_vpn_log
+RUNNER
+    chmod +x "$runner"
+}
+
+# Test 16: non-DEBUG follow_vpn_log filters through log_filter_stream
+test_follow_vpn_log_filters_non_debug() {
+    local test_dir
+    test_dir=$(mktemp -d)
+    local info_line='13.12.2026 05:00:00.000001 INFO  [1] MOD hidden-info'
+    local error_line='13.12.2026 05:00:00.000002 ERROR [1] MOD visible-error'
+
+    write_tail_stub "${test_dir}/bin"
+    printf '%s\n' "$info_line" 'info-body-hidden' "$error_line" 'error-body-visible' \
+        > "${test_dir}/stream"
+    : > "${test_dir}/app.log"
+    write_follow_runner "$test_dir" warn
+
+    local rc=0
+    bash "${test_dir}/run-follow.sh" > "${test_dir}/out" 2>&1 || rc=$?
+
+    # The filter runs in a process-substitution child.  Wait for its
+    # completion marker instead of guessing with a fixed sleep.
+    local filter_done=0 i
+    for ((i = 0; i < 40; i++)); do
+        if [ -s "${test_dir}/filter.done" ]; then
+            filter_done=1
+            break
+        fi
+        sleep 0.05
+    done
+
+    local filter_rc=""
+    if [ "$filter_done" -eq 1 ]; then
+        filter_rc=$(cat "${test_dir}/filter.done" 2>/dev/null || true)
+    fi
+
+    local output args runner_pid
+    output=$(cat "${test_dir}/out" 2>/dev/null || true)
+    args=$(cat "${test_dir}/tail.args" 2>/dev/null || true)
+    runner_pid=$(cat "${test_dir}/runner.pid" 2>/dev/null || true)
+
+    if [ "$rc" -ne 0 ]; then
+        echo "  FAIL: non-DEBUG follow_vpn_log exited ${rc}"
+        FAIL=$((FAIL + 1))
+    elif [ "$filter_done" -ne 1 ]; then
+        echo "  FAIL: non-DEBUG log_filter_stream did not finish within 2s"
+        FAIL=$((FAIL + 1))
+    elif [ "$filter_rc" != "0" ]; then
+        echo "  FAIL: non-DEBUG log_filter_stream exited ${filter_rc:-<empty>}"
+        FAIL=$((FAIL + 1))
+    elif echo "$output" | grep -Fq 'hidden-info' || \
+         echo "$output" | grep -Fq 'info-body-hidden'; then
+        echo "  FAIL: non-DEBUG follow_vpn_log leaked hidden INFO"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    elif ! echo "$output" | grep -Fq "$error_line" || \
+         ! echo "$output" | grep -Fq 'error-body-visible'; then
+        echo "  FAIL: non-DEBUG follow_vpn_log lost the ERROR record"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    elif [ ! -s "${test_dir}/filter.called" ]; then
+        echo "  FAIL: non-DEBUG follow_vpn_log did not call log_filter_stream"
+        FAIL=$((FAIL + 1))
+    elif [ -z "$runner_pid" ] || \
+         ! grep -Fq -- "-F --pid=${runner_pid} ${test_dir}/app.log" <<< "$args"; then
+        echo "  FAIL: non-DEBUG tail arguments changed"
+        echo "   Args: ${args}"
+        FAIL=$((FAIL + 1))
+    elif ! grep -Fq 'PID_OK=1' <<< "$args"; then
+        echo "  FAIL: non-DEBUG tail --pid does not match the shell PID"
+        FAIL=$((FAIL + 1))
+    else
+        echo "  PASS: non-DEBUG follow_vpn_log filters WARN and passes tail args"
+        PASS=$((PASS + 1))
+    fi
+
+    rm -rf "$test_dir"
+}
+
+# Test 17: DEBUG follow_vpn_log tails raw output without the filter
+test_follow_vpn_log_debug_is_raw() {
+    local test_dir
+    test_dir=$(mktemp -d)
+    local info_line='13.12.2026 05:00:00.000001 INFO  [1] MOD debug-visible-info'
+
+    write_tail_stub "${test_dir}/bin"
+    printf '%s\n' "$info_line" 'debug-visible-body' > "${test_dir}/stream"
+    : > "${test_dir}/app.log"
+    write_follow_runner "$test_dir" debug
+
+    local rc=0
+    bash "${test_dir}/run-follow.sh" > "${test_dir}/out" 2>&1 || rc=$?
+
+    local output args runner_pid
+    output=$(cat "${test_dir}/out" 2>/dev/null || true)
+    args=$(cat "${test_dir}/tail.args" 2>/dev/null || true)
+    runner_pid=$(cat "${test_dir}/runner.pid" 2>/dev/null || true)
+
+    if [ "$rc" -ne 0 ]; then
+        echo "  FAIL: DEBUG follow_vpn_log exited ${rc}"
+        FAIL=$((FAIL + 1))
+    elif ! echo "$output" | grep -Fq "$info_line" || \
+         ! echo "$output" | grep -Fq 'debug-visible-body'; then
+        echo "  FAIL: DEBUG follow_vpn_log did not keep raw INFO output"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    elif [ -e "${test_dir}/filter.called" ]; then
+        echo "  FAIL: DEBUG follow_vpn_log called log_filter_stream"
+        FAIL=$((FAIL + 1))
+    elif [ -z "$runner_pid" ] || \
+         ! grep -Fq -- "-F --pid=${runner_pid} ${test_dir}/app.log" <<< "$args"; then
+        echo "  FAIL: DEBUG tail arguments changed"
+        echo "   Args: ${args}"
+        FAIL=$((FAIL + 1))
+    elif ! grep -Fq 'PID_OK=1' <<< "$args"; then
+        echo "  FAIL: DEBUG tail --pid does not match the shell PID"
+        FAIL=$((FAIL + 1))
+    else
+        echo "  PASS: DEBUG follow_vpn_log keeps raw INFO and bypasses the filter"
+        PASS=$((PASS + 1))
+    fi
+
+    rm -rf "$test_dir"
+}
+
+# Test 18: _cleanup_and_exit kills the real background TAIL_PID
+test_cleanup_kills_real_tail_pid() {
+    local test_dir
+    test_dir=$(mktemp -d)
+    local runner="${test_dir}/cleanup.sh"
+
+    cat > "$runner" << RUNNER
+#!/bin/bash
+set -uo pipefail
+# Never inherit unrelated PIDs from the caller: _cleanup_and_exit() also
+# kills KILL_PID/SUPERVISE_PID when they are set.
+unset TAIL_PID KILL_PID SUPERVISE_PID
+export ADGUARD_SHOW_LOG=false
+source "${PROJECT_DIR}/scripts/lib/logging.sh"
+source <(sed -n '/^_cleanup_and_exit() {/,/^}/p' "${PROJECT_DIR}/scripts/docker-entrypoint.sh")
+trap '
+    if [ -n "\${TAIL_PID:-}" ] && kill -0 "\${TAIL_PID}" 2>/dev/null; then
+        printf "trap-killed\n" > "${test_dir}/trap-killed"
+        kill "\${TAIL_PID}" 2>/dev/null || true
+        wait "\${TAIL_PID}" 2>/dev/null || true
+    fi
+    true
+' EXIT
+sleep 30 &
+TAIL_PID=\$!
+echo "\$TAIL_PID" > "${test_dir}/victim.pid"
+_cleanup_and_exit 0
+RUNNER
+    chmod +x "$runner"
+
+    sleep 30 &
+    local control=$!
+    local rc=0
+    # Point KILL_PID/SUPERVISE_PID at a live unrelated process.  The runner
+    # must unset them; otherwise cleanup would kill this control process.
+    KILL_PID="$control" SUPERVISE_PID="$control" \
+        bash "$runner" > "${test_dir}/out" 2>&1 || rc=$?
+
+    local victim=""
+    if [ -f "${test_dir}/victim.pid" ]; then
+        victim=$(cat "${test_dir}/victim.pid")
+    fi
+
+    local victim_dead=0
+    if [ -n "$victim" ] && ! kill -0 "$victim" 2>/dev/null; then
+        victim_dead=1
+    fi
+
+    local control_alive=0
+    if kill -0 "$control" 2>/dev/null; then
+        control_alive=1
+    fi
+    kill "$control" 2>/dev/null || true
+    wait "$control" 2>/dev/null || true
+
+    local trap_killed=0
+    if [ -e "${test_dir}/trap-killed" ]; then
+        trap_killed=1
+    fi
+
+    if [ "$rc" -eq 0 ] && [ "$victim_dead" -eq 1 ] && [ "$control_alive" -eq 1 ] && \
+       [ "$trap_killed" -eq 0 ]; then
+        echo "  PASS: _cleanup_and_exit kills TAIL_PID and leaves unrelated processes"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: cleanup did not kill only TAIL_PID (rc=${rc}, victim_dead=${victim_dead}, control_alive=${control_alive}, trap_killed=${trap_killed})"
+        FAIL=$((FAIL + 1))
+    fi
+
+    rm -rf "$test_dir"
+}
+
+write_gate_runner() {
+    local test_dir="$1" mode="$2"
+    local entrypoint="${PROJECT_DIR}/scripts/docker-entrypoint.sh"
+    local gate="${test_dir}/gate.sh"
+    local runner="${test_dir}/run-gate-${mode}.sh"
+    local begin_count end_count last_line
+
+    begin_count=$(grep -c '^# BEGIN ADGUARD_SHOW_LOG gate$' "$entrypoint" 2>/dev/null || true)
+    end_count=$(grep -c '^# END ADGUARD_SHOW_LOG gate$' "$entrypoint" 2>/dev/null || true)
+    begin_count=${begin_count:-0}
+    end_count=${end_count:-0}
+    if [ "$begin_count" -ne 1 ] || [ "$end_count" -ne 1 ]; then
+        return 1
+    fi
+
+    # shellcheck disable=SC2016 # sed regex, not shell expansion
+    sed -n '/^# BEGIN ADGUARD_SHOW_LOG gate$/,/^# END ADGUARD_SHOW_LOG gate$/p' \
+        "$entrypoint" > "$gate"
+    if [ ! -s "$gate" ]; then
+        return 1
+    fi
+    last_line=$(tail -n 1 "$gate")
+    if [ "$last_line" != "# END ADGUARD_SHOW_LOG gate" ]; then
+        return 1
+    fi
+
+    cat > "$runner" << RUNNER
+#!/bin/bash
+set -uo pipefail
+export ADGUARD_SHOW_LOG="${mode}"
+export GATE_CALLED="${test_dir}/gate-called-${mode}"
+TAIL_PID=""
+follow_vpn_log() { echo CALLED >> "\$GATE_CALLED"; }
+source "${gate}"
+gate_rc=\$?
+if [ "\$gate_rc" -ne 0 ]; then
+    echo "GATE_SOURCE_FAILED=1"
+    exit "\$gate_rc"
+fi
+if [ -n "\${TAIL_PID:-}" ]; then
+    echo "TAIL_PID_SET=1"
+    wait_rc=0
+    wait "\$TAIL_PID" 2>/dev/null || wait_rc=\$?
+    echo "WAIT_RC=\$wait_rc"
+    exit "\$wait_rc"
+else
+    echo "TAIL_PID_SET=0"
+fi
+RUNNER
+    chmod +x "$runner"
+}
+
+# Test 19a: ADGUARD_SHOW_LOG=false skips the gate entirely
+test_show_log_gate_false_skips_tail() {
+    local test_dir
+    test_dir=$(mktemp -d)
+    if ! write_gate_runner "$test_dir" false; then
+        echo "  FAIL: could not extract the ADGUARD_SHOW_LOG=false gate block"
+        FAIL=$((FAIL + 1))
+        rm -rf "$test_dir"
+        return
+    fi
+
+    local output rc=0
+    output=$(bash "${test_dir}/run-gate-false.sh" 2>&1) || rc=$?
+
+    if echo "$output" | grep -q 'GATE_SOURCE_FAILED=1'; then
+        echo "  FAIL: ADGUARD_SHOW_LOG=false gate block failed to source"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    elif [ "$rc" -ne 0 ]; then
+        echo "  FAIL: ADGUARD_SHOW_LOG=false gate runner exited ${rc}"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    elif echo "$output" | grep -qx 'TAIL_PID_SET=0' && \
+         [ ! -e "${test_dir}/gate-called-false" ]; then
+        echo "  PASS: ADGUARD_SHOW_LOG=false skips follow_vpn_log and leaves TAIL_PID empty"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: ADGUARD_SHOW_LOG=false gate behavior changed"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    fi
+
+    rm -rf "$test_dir"
+}
+
+# Test 19b: ADGUARD_SHOW_LOG=true starts follow_vpn_log and sets TAIL_PID
+test_show_log_gate_true_starts_tail() {
+    local test_dir
+    test_dir=$(mktemp -d)
+    if ! write_gate_runner "$test_dir" true; then
+        echo "  FAIL: could not extract the ADGUARD_SHOW_LOG=true gate block"
+        FAIL=$((FAIL + 1))
+        rm -rf "$test_dir"
+        return
+    fi
+
+    local output rc=0
+    output=$(bash "${test_dir}/run-gate-true.sh" 2>&1) || rc=$?
+
+    if echo "$output" | grep -q 'GATE_SOURCE_FAILED=1'; then
+        echo "  FAIL: ADGUARD_SHOW_LOG=true gate block failed to source"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    elif [ "$rc" -ne 0 ]; then
+        echo "  FAIL: ADGUARD_SHOW_LOG=true gate runner exited ${rc}"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    elif echo "$output" | grep -qx 'TAIL_PID_SET=1' && \
+         echo "$output" | grep -qx 'WAIT_RC=0' && \
+         grep -Fq 'CALLED' "${test_dir}/gate-called-true" 2>/dev/null; then
+        echo "  PASS: ADGUARD_SHOW_LOG=true starts follow_vpn_log and sets TAIL_PID"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: ADGUARD_SHOW_LOG=true gate behavior changed"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    fi
+
+    rm -rf "$test_dir"
+}
+
+# Test 20: sourcing the common module loader defines log_filter_stream
+test_log_filter_defined_via_utils() {
+    if ( source "${PROJECT_DIR}/scripts/utils.sh"; declare -F log_filter_stream >/dev/null ); then
+        echo "  PASS: scripts/utils.sh defines log_filter_stream"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: scripts/utils.sh does not define log_filter_stream"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 # =============================================================================
 # Main
 # =============================================================================
@@ -549,6 +941,18 @@ echo ""
 test_data_directory_permission_failure_is_actionable
 echo ""
 test_missing_log_does_not_start_tail
+echo ""
+test_follow_vpn_log_filters_non_debug
+echo ""
+test_follow_vpn_log_debug_is_raw
+echo ""
+test_cleanup_kills_real_tail_pid
+echo ""
+test_show_log_gate_false_skips_tail
+echo ""
+test_show_log_gate_true_starts_tail
+echo ""
+test_log_filter_defined_via_utils
 echo ""
 test_init_failure_is_captured
 echo ""

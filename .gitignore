@@ -120,6 +120,8 @@ Desktop.ini
 # 6. LOGS / DATABASES / CACHE
 # -----------------------------------------------------------------------------
 *.log
+# Committed AdGuard CLI log fixtures for regression tests
+!tests/fixtures/*.log
 logs/
 *.sqlite
 *.sqlite3
