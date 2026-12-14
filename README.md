@@ -185,7 +185,7 @@ services:
 Start the gateway with `docker compose -f docker-compose.yml -f compose.firewall.yml up -d`. With `docker run`, use `--cgroupns host`. The Linux Docker host needs cgroup v2 and nftables `socket cgroupv2` support. The gateway needs `NET_ADMIN`, and TUN also needs `/dev/net/tun`.
 
 1. Create the workload stopped, in a separate Docker cgroup with `--network container:adguard-vpn-cli` and `--restart=no`. Keep `NET_ADMIN`, `SYS_ADMIN`, privileged mode, and the Docker socket disabled for the workload. Drop `NET_RAW` (or `ALL`) from the workload's capabilities as well — recreate it with `--cap-drop NET_RAW` or `--cap-drop ALL`: `NET_RAW` is in Docker's default capability set, so a workload that keeps it can send raw `AF_PACKET` frames that bypass the gateway's outbound policy, and admission refuses it.
-2. Admit it from the host with `bash scripts/admit-workload.sh adguard-vpn-cli <workload>` after the gateway is ready. Verify VPN egress and DNS from the workload using the [User Acceptance Guide](USER-ACCEPTANCE-GUIDE.md).
+2. Admit it from the host with `bash scripts/admit-workload.sh adguard-vpn-cli <workload>` after the gateway is ready. Verify VPN egress and DNS from the workload.
 3. Stop workloads before restarting the gateway and repeat admission after readiness. After a gateway recreate, recreate workloads with its new namespace reference.
 
 ### Workload admission and lifecycle
@@ -392,7 +392,7 @@ docker compose exec adguard-vpn-cli adguardvpn-cli list-locations
 
 ## UAT and platform status
 
-**Production release is on hold.** Pre-release `v2.1.1-beta.1` was built from `bc09ae49ee` with AdGuard VPN CLI `v1.8.3`. Follow the [User Acceptance Guide](USER-ACCEPTANCE-GUIDE.md) to test a candidate image for your platform.
+**Production release is on hold.** Pre-release `v2.1.1-beta.1` was built from `bc09ae49ee` with AdGuard VPN CLI `v1.8.3`. Test a candidate image for your platform before upgrading.
 
 | Platform | Build | Runtime evidence |
 | --- | --- | --- |
@@ -437,7 +437,7 @@ docker compose exec adguard-vpn-cli curl -4 --noproxy '' -fsS \
     --proxy socks5h://127.0.0.1:1080 https://checkip.amazonaws.com
 ```
 
-For authenticated SOCKS, use a credential-aware client. For direct egress, DNS, and reconnect checks from an admitted workload, follow the [User Acceptance Guide](USER-ACCEPTANCE-GUIDE.md).
+For authenticated SOCKS, use a credential-aware client. From an admitted workload, check direct egress, DNS, and reconnect.
 
 <!-- SECURITY CONSIDERATIONS -->
 
