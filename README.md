@@ -257,7 +257,7 @@ Use Docker Engine with the Compose v2 plugin. TUN mode requires a Linux host tha
 | `ADGUARD_SHOW_NOTIFICATIONS` | Show desktop notifications | `on` | `on` / `off` |
 | `ADGUARD_SHOW_LOG` | Master switch for container log output (false = silent, except critical messages like OAuth URL) | `true` | `true` / `false` |
 | `ADGUARD_SHOW_LOG_LEVEL` | Log level filter for container logs (OAuth URL and other `log_force` messages are always shown) | `INFO` | `DEBUG` / `INFO` / `WARN` / `ERROR` |
-| `ADGUARD_CLI_LOG_LEVEL` | Log level filter for the forwarded AdGuard VPN CLI `app.log` only; empty inherits `ADGUARD_SHOW_LOG_LEVEL` (unrecognized formats fail open) | _(empty)_ | `DEBUG` / `INFO` / `WARN` / `ERROR` / empty |
+| `ADGUARD_CLI_LOG_LEVEL` | Minimum level for forwarding CLI `app.log` to Docker logs. Empty inherits `ADGUARD_SHOW_LOG_LEVEL`. `DEBUG` also enables CLI debug logging. | _(empty)_ | `DEBUG` / `INFO` / `WARN` / `ERROR` / empty |
 | `ADGUARD_SHOW_SUMMARY` | Show kill switch periodic summary in container logs | `true` | `true` / `false` |
 | `ADGUARD_MAX_WAIT_TIME` | Maximum wait time in seconds for the AdGuard VPN log file and, when enabled, kill-switch tunnel activation | `60` | Positive integer |
 | **Build-time only** _(not honored at runtime)_ | | | |
@@ -271,8 +271,26 @@ Use Docker Engine with the Compose v2 plugin. TUN mode requires a Linux host tha
 > - **`ADGUARD_USE_KILL_SWITCH_CHECK_INTERVAL`**: A very short check interval is not recommended.
 > - **`ADGUARD_USE_KILL_SWITCH_SOCKS_CHECK_INTERVAL`**: Leave it unset or empty to inherit the global interval. A non-empty invalid value fails configuration validation at startup.
 > - **`ADGUARD_MAX_WAIT_TIME`** applies independently to tunnel activation and, when `ADGUARD_SHOW_LOG=true`, the background log file wait. The tunnel deadline includes CLI checks, IP probes and polling delays. Monitoring starts without waiting for logs.
-> - **`ADGUARD_SHOW_LOG_LEVEL`** filters container log messages. **`ADGUARD_CLI_LOG_LEVEL`** filters only the AdGuard VPN CLI `app.log` stream forwarded to Docker logs; when it is empty it inherits `ADGUARD_SHOW_LOG_LEVEL`. To keep the kill switch heartbeat and periodic summary (`INFO`) visible while hiding repetitive CLI `INFO` messages, set `ADGUARD_SHOW_LOG_LEVEL=INFO` and `ADGUARD_CLI_LOG_LEVEL=WARN`. Multi-line records inherit the level of their header line (so an `ERROR` body stays visible). Unrecognized timestamped header formats fail open: a line with a date-like prefix (`DD.MM.YYYY`, `YYYY-MM-DD`, `YYYY/MM/DD`, `DD-MM-YYYY`, with optional time), a month-name timestamp (`Dec 13 05:00:00`), or a 10–13 digit epoch timestamp (optionally fractional, followed by whitespace or `[`) that does not match the known header format — including leading-whitespace or ANSI CSI-prefixed variants — is shown rather than dropped. `ADGUARD_SHOW_LOG=false` disables the forwarded stream entirely. OAuth instructions and URLs use `log_force` and are always shown.
 > - **`ADGUARD_VPN_STARTUP_GRACE_SECONDS`** gives the supervisor 30 seconds by default (0–600) to obtain its first healthy result, including time spent on probes. Set `0` for one immediate check without startup retries. After the first success, the supervisor checks every minute and exits on failure.
+
+### Keep kill switch updates visible in Docker logs
+
+With the kill switch enabled, use these settings in `.env` to keep its heartbeat and summary visible while hiding repetitive CLI `INFO` messages.
+
+```dotenv
+ADGUARD_SHOW_LOG=true
+ADGUARD_SHOW_LOG_LEVEL=INFO
+ADGUARD_CLI_LOG_LEVEL=WARN
+ADGUARD_SHOW_SUMMARY=true
+```
+
+Run `docker compose up -d` to apply the changes, then `docker compose logs -f` to follow the output. Expect a heartbeat on the first check and every fourth check, plus a summary every 20 checks. CLI warnings and errors remain visible. The CLI can still write `INFO` records to `app.log`.
+
+- **Wrapper logs** use `ADGUARD_SHOW_LOG_LEVEL`. Leave `ADGUARD_CLI_LOG_LEVEL` empty or unset to use the same level for the CLI.
+- **CLI debug logging** turns on when the explicit or inherited CLI level is `DEBUG`. Docker then receives the unfiltered `app.log` stream when forwarding is enabled. All other levels turn CLI debug logging off.
+- **Quiet mode** (`ADGUARD_SHOW_LOG=false`) suppresses regular wrapper messages and stops forwarding `app.log`. The CLI debug setting still applies. OAuth instructions and other `log_force` messages remain visible.
+
+Multi-line CLI records inherit their header's level, so an `ERROR` body stays visible. The filter also shows unrecognized timestamped headers to avoid hiding errors. It recognizes date-like prefixes (`DD.MM.YYYY`, `YYYY-MM-DD`, `YYYY/MM/DD`, `DD-MM-YYYY`), month-name timestamps (`Dec 13 05:00:00`) and 10–13 digit epoch timestamps (optionally fractional, followed by whitespace or `[`), including headers with leading whitespace or ANSI CSI sequences.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
