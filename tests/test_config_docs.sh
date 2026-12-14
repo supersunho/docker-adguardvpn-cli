@@ -6,7 +6,8 @@ set -euo pipefail
 # Validates that:
 #   - scripts/generate-dotenv.sh produces .env.example byte-for-byte
 #   - No deprecated variable names exist in docs or .env.example
-#   - ADGUARD_SHOW_LOG_LEVEL and ADGUARD_MAX_WAIT_TIME are documented
+#   - ADGUARD_SHOW_LOG_LEVEL, ADGUARD_CLI_LOG_LEVEL and ADGUARD_MAX_WAIT_TIME
+#     are documented
 #   - Backup artifacts are removed
 #   - .gitignore covers *.bak and *.bak2
 #
@@ -220,6 +221,31 @@ test_puid_pgid_not_in_schema() {
 }
 
 # =============================================================================
+# Test 10: ADGUARD_CLI_LOG_LEVEL is documented in README and .env.example
+# =============================================================================
+
+test_cli_log_level_documented() {
+    local found_readme=false
+    local found_dotenv=false
+
+    if grep -q 'ADGUARD_CLI_LOG_LEVEL' "${PROJECT_DIR}/README.md" 2>/dev/null; then
+        found_readme=true
+    fi
+
+    if grep -q '^ADGUARD_CLI_LOG_LEVEL=' "${PROJECT_DIR}/.env.example" 2>/dev/null; then
+        found_dotenv=true
+    fi
+
+    if [ "$found_readme" = true ] && [ "$found_dotenv" = true ]; then
+        echo "  PASS: ADGUARD_CLI_LOG_LEVEL is in README and .env.example"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: ADGUARD_CLI_LOG_LEVEL missing from $([ $found_readme = false ] && echo 'README ')$([ $found_dotenv = false ] && echo '.env.example')"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+# =============================================================================
 # Main
 # =============================================================================
 
@@ -245,6 +271,8 @@ echo ""
 test_gitignore_covers_backups
 echo ""
 test_puid_pgid_not_in_schema
+echo ""
+test_cli_log_level_documented
 echo ""
 
 echo "=========================================="

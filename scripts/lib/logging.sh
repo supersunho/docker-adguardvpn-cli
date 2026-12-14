@@ -144,9 +144,11 @@ log_force() {
 # =============================================================================
 #
 # The official AdGuard VPN CLI writes its own app.log.  docker-entrypoint.sh
-# tails that file into the container output, so ADGUARD_SHOW_LOG_LEVEL must be
-# applied to the CLI's level field, not to the text of a line.  This filter
-# reads the stream line by line and writes only the records that pass.
+# tails that file into the container output, so the forwarded stream's level
+# must be applied to the CLI's level field, not to the text of a line.  The
+# optional ADGUARD_CLI_LOG_LEVEL selects that threshold; when unset it inherits
+# ADGUARD_SHOW_LOG_LEVEL.  This filter reads the stream line by line and writes
+# only the records that pass.
 #
 # Verified header format (AdGuard VPN CLI v1.8.3):
 #   DD.MM.YYYY HH:MM:SS.ffffff LEVEL [pid] MODULE ...
@@ -174,9 +176,10 @@ log_force() {
 #
 # Usage:
 #   log_filter_stream [threshold]
-#     threshold: optional level name; defaults to ADGUARD_SHOW_LOG_LEVEL, then
-#                INFO.  stdin is the CLI app.log stream; stdout receives the
-#                original lines that pass.  The source file is never modified.
+#     threshold: optional level name; defaults to ADGUARD_CLI_LOG_LEVEL, then
+#                ADGUARD_SHOW_LOG_LEVEL, then INFO.  stdin is the CLI app.log
+#                stream; stdout receives the original lines that pass.  The
+#                source file is never modified.
 #     Called as: tail -F ... | log_filter_stream
 #     or:        tail -F ... > >(log_filter_stream)
 #
@@ -186,7 +189,9 @@ log_force() {
 # per header made a 20k-line stream take ~26s instead of under a second.
 
 log_filter_stream() {
-    local threshold_raw="${1:-${ADGUARD_SHOW_LOG_LEVEL:-INFO}}"
+    # The forwarded CLI stream has its own optional level.  When it is unset
+    # (the default), inherit the container log level for backward compatibility.
+    local threshold_raw="${1:-${ADGUARD_CLI_LOG_LEVEL:-${ADGUARD_SHOW_LOG_LEVEL:-INFO}}}"
     local threshold
 
     # Map the threshold once, before the read loop.

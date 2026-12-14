@@ -3,8 +3,9 @@ set -uo pipefail
 
 # Test: AdGuard VPN CLI app.log stream level filter.
 #
-# Exercises log_filter_stream() from scripts/lib/logging.sh (U1-U18):
+# Exercises log_filter_stream() from scripts/lib/logging.sh (U1-U19):
 #   - DEBUG/INFO/WARN/ERROR threshold matrix (including TRACE/WARNING/FATAL)
+#   - CLI-specific ADGUARD_CLI_LOG_LEVEL override and inheritance
 #   - substring safety: words like debug/trace/info inside a message do not
 #     decide visibility; the header level does
 #   - multi-line record inheritance (error bodies stay, INFO bodies hide)
@@ -27,6 +28,9 @@ trap 'rm -rf "$TMP"' EXIT
 
 # shellcheck source=../scripts/lib/logging.sh
 source "${PROJECT_DIR}/scripts/lib/logging.sh"
+
+# A caller's optional CLI-specific level must not leak into the matrix.
+unset ADGUARD_CLI_LOG_LEVEL
 
 PASS=0
 FAIL=0
@@ -245,6 +249,50 @@ if cmp -s "${TMP}/default.warn.expected" "${TMP}/lower-warn.out" && [ ! -s "${TM
     pass "U12 lowercase 'warn' argument overrides env"
 else
     fail "U12 lowercase 'warn' argument overrides env"
+fi
+
+# =============================================================================
+# U19: forwarded CLI-specific level (ADGUARD_CLI_LOG_LEVEL)
+# =============================================================================
+
+# The CLI-specific level overrides the container level for the forwarded stream.
+ADGUARD_SHOW_LOG_LEVEL=INFO ADGUARD_CLI_LOG_LEVEL=WARN log_filter_stream \
+    < "${TMP}/default.in" > "${TMP}/cli-warn.out" 2> "${TMP}/cli-warn.err" || true
+if cmp -s "${TMP}/default.warn.expected" "${TMP}/cli-warn.out" && \
+   [ ! -s "${TMP}/cli-warn.err" ]; then
+    pass "U19 ADGUARD_CLI_LOG_LEVEL=WARN overrides container INFO"
+else
+    fail "U19 ADGUARD_CLI_LOG_LEVEL=WARN overrides container INFO"
+fi
+
+# Empty optional value inherits ADGUARD_SHOW_LOG_LEVEL.
+ADGUARD_SHOW_LOG_LEVEL=WARN ADGUARD_CLI_LOG_LEVEL="" log_filter_stream \
+    < "${TMP}/default.in" > "${TMP}/cli-inherit.out" 2> "${TMP}/cli-inherit.err" || true
+if cmp -s "${TMP}/default.warn.expected" "${TMP}/cli-inherit.out" && \
+   [ ! -s "${TMP}/cli-inherit.err" ]; then
+    pass "U19 empty ADGUARD_CLI_LOG_LEVEL inherits container WARN"
+else
+    fail "U19 empty ADGUARD_CLI_LOG_LEVEL inherits container WARN"
+fi
+
+# The CLI-specific level can also re-enable DEBUG while container logs stay quiet.
+ADGUARD_SHOW_LOG_LEVEL=ERROR ADGUARD_CLI_LOG_LEVEL=DEBUG log_filter_stream \
+    < "${TMP}/default.in" > "${TMP}/cli-debug.out" 2> "${TMP}/cli-debug.err" || true
+if cmp -s "${TMP}/default.in" "${TMP}/cli-debug.out" && \
+   [ ! -s "${TMP}/cli-debug.err" ]; then
+    pass "U19 ADGUARD_CLI_LOG_LEVEL=DEBUG overrides container ERROR"
+else
+    fail "U19 ADGUARD_CLI_LOG_LEVEL=DEBUG overrides container ERROR"
+fi
+
+# An explicit argument still wins over the CLI-specific environment value.
+ADGUARD_CLI_LOG_LEVEL=ERROR log_filter_stream warn \
+    < "${TMP}/default.in" > "${TMP}/cli-arg.out" 2> "${TMP}/cli-arg.err" || true
+if cmp -s "${TMP}/default.warn.expected" "${TMP}/cli-arg.out" && \
+   [ ! -s "${TMP}/cli-arg.err" ]; then
+    pass "U19 explicit threshold argument overrides ADGUARD_CLI_LOG_LEVEL"
+else
+    fail "U19 explicit threshold argument overrides ADGUARD_CLI_LOG_LEVEL"
 fi
 
 # =============================================================================
