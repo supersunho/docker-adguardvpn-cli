@@ -158,7 +158,7 @@ services:
 | SOCKS | The configured listener is open and a public-IP request succeeds through it; a listening port alone is not considered healthy. |
 | Preventive firewall enabled | Firewall readiness and local DNS listeners pass. Check actual egress and DNS replies from an admitted workload. |
 
-With the kill switch disabled, the supervisor uses these same checks during startup and every minute after the first successful check. SOCKS health probes allow two seconds per service, leaving five seconds of the 15-second Docker timeout for overhead across five services.
+With the kill switch disabled, the supervisor uses these same checks during startup and every minute after the first successful check. SOCKS health probes allow two seconds per service during startup and ten seconds per service on the steady-state minute tick; the compose healthcheck's five two-second probes stay within its 15-second timeout.
 
 ## Preventive firewall
 
@@ -370,7 +370,8 @@ The gateway does not refuse to start on those legacy values. It maps them to `AU
 | `ADGUARD_SHOW_HINTS` | Show CLI usage hints | `on` | `on` / `off` |
 | `ADGUARD_SHOW_NOTIFICATIONS` | Show desktop notifications | `on` | `on` / `off` |
 | `ADGUARD_SHOW_LOG` | Master switch for container log output (false = silent, except critical messages like OAuth URL) | `true` | `true` / `false` |
-| `ADGUARD_SHOW_LOG_LEVEL` | Container log level filter | `INFO` | `DEBUG` / `INFO` / `WARN` / `ERROR` |
+| `ADGUARD_SHOW_LOG_LEVEL` | Container log level filter (OAuth URL always shown) | `INFO` | `DEBUG` / `INFO` / `WARN` / `ERROR` |
+| `ADGUARD_CLI_LOG_LEVEL` | Log level filter for forwarded AdGuard VPN CLI app.log. Empty inherits `ADGUARD_SHOW_LOG_LEVEL`; `DEBUG` also enables CLI debug logging | _(empty)_ | `DEBUG` / `INFO` / `WARN` / `ERROR` |
 | `ADGUARD_SHOW_SUMMARY` | Show kill switch periodic summary in container logs | `true` | `true` / `false` |
 | `ADGUARD_MAX_WAIT_TIME` | Maximum wait in seconds for kill-switch tunnel activation and, when `ADGUARD_SHOW_LOG=true`, the background log file wait; the tunnel deadline includes CLI checks, IP probes and polling delays, and monitoring starts without waiting for logs | `60` | Positive integer |
 | **Build-time only** _(not honored at runtime)_ | | | |

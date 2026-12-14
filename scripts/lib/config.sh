@@ -170,8 +170,13 @@ _config_define_schema() {
 
     _config_add "ADGUARD_SHOW_LOG_LEVEL" \
         "enum" "INFO" \
-        "Log level filter: DEBUG, INFO, WARN, ERROR" \
+        "Log level filter for container logs (OAuth URL always shown)" \
         "DEBUG,INFO,WARN,ERROR"
+
+    _config_add "ADGUARD_CLI_LOG_LEVEL" \
+        "enum" "" \
+        "Log level filter for forwarded AdGuard VPN CLI app.log (empty = inherit ADGUARD_SHOW_LOG_LEVEL)" \
+        "DEBUG,INFO,WARN,ERROR" "true"
 
     _config_add "ADGUARD_MAX_WAIT_TIME" \
         "positive_int" "60" \

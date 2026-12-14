@@ -39,6 +39,7 @@ unset _schema_key
 
 test_unset_logging_variables_are_initialized() {
     unset ADGUARD_SHOW_LOG ADGUARD_SHOW_SUMMARY ADGUARD_SHOW_LOG_LEVEL
+    unset ADGUARD_CLI_LOG_LEVEL
 
     config_export_defaults
 
@@ -48,6 +49,11 @@ test_unset_logging_variables_are_initialized() {
         "true" "${ADGUARD_SHOW_SUMMARY}"
     assertEquals "ADGUARD_SHOW_LOG_LEVEL default should be INFO" \
         "INFO" "${ADGUARD_SHOW_LOG_LEVEL}"
+    if [ -z "${ADGUARD_CLI_LOG_LEVEL+x}" ]; then
+        assertTrue "ADGUARD_CLI_LOG_LEVEL optional default must stay unset" true
+    else
+        assertTrue "ADGUARD_CLI_LOG_LEVEL leaked: '${ADGUARD_CLI_LOG_LEVEL}'" false
+    fi
 }
 
 test_config_bootstrap_completes() {
@@ -109,6 +115,51 @@ test_normalize_canonicalizes_values() {
         "DEBUG" "${ADGUARD_SHOW_LOG_LEVEL}"
     assertEquals "CONNECTION_TYPE canonicalized to schema case" \
         "SOCKS" "${ADGUARD_CONNECTION_TYPE}"
+}
+
+test_cli_log_level_is_optional_and_normalized() {
+    unset ADGUARD_CLI_LOG_LEVEL
+    config_export_defaults
+
+    if [ -z "${ADGUARD_CLI_LOG_LEVEL+x}" ]; then
+        assertTrue "ADGUARD_CLI_LOG_LEVEL must stay unset when empty" true
+    else
+        assertTrue "ADGUARD_CLI_LOG_LEVEL leaked a default" false
+    fi
+
+    export ADGUARD_CLI_LOG_LEVEL="warn"
+    config_normalize
+    assertEquals "CLI_LOG_LEVEL canonicalized to schema case" \
+        "WARN" "${ADGUARD_CLI_LOG_LEVEL}"
+    unset ADGUARD_CLI_LOG_LEVEL
+}
+
+test_cli_log_level_rejects_invalid_value() {
+    export ADGUARD_CLI_LOG_LEVEL="verbose"
+    if config_validate; then
+        assertTrue "invalid ADGUARD_CLI_LOG_LEVEL must fail validation" false
+    else
+        assertTrue "invalid ADGUARD_CLI_LOG_LEVEL rejected" true
+    fi
+    unset ADGUARD_CLI_LOG_LEVEL
+}
+
+test_cli_debug_logging_follows_cli_level() {
+    local block out
+    block=$(sed -n '/^# Derive ADGUARD_DEBUG_LOGGING/,/^fi$/p' \
+        "${PROJECT_DIR}/scripts/init.sh")
+
+    out=$(ADGUARD_SHOW_LOG_LEVEL=INFO ADGUARD_CLI_LOG_LEVEL=DEBUG \
+        bash -c "${block}"$'\nprintf "%s" "${ADGUARD_DEBUG_LOGGING}"')
+    assertEquals "CLI DEBUG enables CLI debug logging" "on" "$out"
+
+    out=$(ADGUARD_SHOW_LOG_LEVEL=DEBUG ADGUARD_CLI_LOG_LEVEL=WARN \
+        bash -c "${block}"$'\nprintf "%s" "${ADGUARD_DEBUG_LOGGING}"')
+    assertEquals "CLI WARN overrides container DEBUG" "off" "$out"
+
+    out=$(env -u ADGUARD_CLI_LOG_LEVEL ADGUARD_SHOW_LOG_LEVEL=DEBUG \
+        bash -c "${block}"$'\nprintf "%s" "${ADGUARD_DEBUG_LOGGING}"')
+    assertEquals "empty CLI level inherits container DEBUG" "on" "$out"
 }
 
 # =============================================================================
