@@ -541,7 +541,7 @@ STUB
 }
 
 write_follow_runner() {
-    local test_dir="$1" mode="$2"
+    local test_dir="$1" mode="$2" cli_level="${3:-$2}"
     local runner="${test_dir}/run-follow.sh"
 
     cat > "$runner" << RUNNER
@@ -551,6 +551,7 @@ export PATH="${test_dir}/bin:\${PATH}"
 export LOG_FILE="${test_dir}/app.log"
 export ADGUARD_SHOW_LOG=false
 export ADGUARD_SHOW_LOG_LEVEL="${mode}"
+export ADGUARD_CLI_LOG_LEVEL="${cli_level}"
 export ADGUARD_MAX_WAIT_TIME=1
 export TAIL_ARGS_FILE="${test_dir}/tail.args"
 export STUB_TAIL_STREAM="${test_dir}/stream"
@@ -560,7 +561,7 @@ export EXPECTED_PID="\$\$"
 echo "\$\$" > "${test_dir}/runner.pid"
 source "${PROJECT_DIR}/scripts/lib/logging.sh"
 eval "\$(declare -f log_filter_stream | sed '1s/log_filter_stream/real_log_filter_stream/')"
-if [ "${mode}" = "warn" ]; then
+if [ "${cli_level}" != "debug" ]; then
     log_filter_stream() {
         local rc=0
         echo CALLED >> "\$FILTER_CALLED"
@@ -695,6 +696,79 @@ test_follow_vpn_log_debug_is_raw() {
         FAIL=$((FAIL + 1))
     else
         echo "  PASS: DEBUG follow_vpn_log keeps raw INFO and bypasses the filter"
+        PASS=$((PASS + 1))
+    fi
+
+    rm -rf "$test_dir"
+}
+
+# Test 17b: DEBUG container logs do not bypass a stricter forwarded CLI level
+test_follow_vpn_log_cli_level_overrides_debug() {
+    local test_dir
+    test_dir=$(mktemp -d)
+    local info_line='13.12.2026 05:00:00.000001 INFO  [1] MOD hidden-cli-info'
+    local error_line='13.12.2026 05:00:00.000002 ERROR [1] MOD visible-cli-error'
+
+    write_tail_stub "${test_dir}/bin"
+    printf '%s\n' "$info_line" 'cli-info-body-hidden' "$error_line" 'cli-error-body-visible' \
+        > "${test_dir}/stream"
+    : > "${test_dir}/app.log"
+    write_follow_runner "$test_dir" debug warn
+
+    local rc=0
+    bash "${test_dir}/run-follow.sh" > "${test_dir}/out" 2>&1 || rc=$?
+
+    local filter_done=0 i
+    for ((i = 0; i < 40; i++)); do
+        if [ -s "${test_dir}/filter.done" ]; then
+            filter_done=1
+            break
+        fi
+        sleep 0.05
+    done
+
+    local filter_rc=""
+    if [ "$filter_done" -eq 1 ]; then
+        filter_rc=$(cat "${test_dir}/filter.done" 2>/dev/null || true)
+    fi
+
+    local output args runner_pid
+    output=$(cat "${test_dir}/out" 2>/dev/null || true)
+    args=$(cat "${test_dir}/tail.args" 2>/dev/null || true)
+    runner_pid=$(cat "${test_dir}/runner.pid" 2>/dev/null || true)
+
+    if [ "$rc" -ne 0 ]; then
+        echo "  FAIL: DEBUG+CLI-WARN follow_vpn_log exited ${rc}"
+        FAIL=$((FAIL + 1))
+    elif [ "$filter_done" -ne 1 ]; then
+        echo "  FAIL: DEBUG+CLI-WARN log_filter_stream did not finish within 2s"
+        FAIL=$((FAIL + 1))
+    elif [ "$filter_rc" != "0" ]; then
+        echo "  FAIL: DEBUG+CLI-WARN log_filter_stream exited ${filter_rc:-<empty>}"
+        FAIL=$((FAIL + 1))
+    elif echo "$output" | grep -Fq 'hidden-cli-info' || \
+         echo "$output" | grep -Fq 'cli-info-body-hidden'; then
+        echo "  FAIL: DEBUG+CLI-WARN leaked hidden CLI INFO"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    elif ! echo "$output" | grep -Fq "$error_line" || \
+         ! echo "$output" | grep -Fq 'cli-error-body-visible'; then
+        echo "  FAIL: DEBUG+CLI-WARN lost the CLI ERROR record"
+        echo "   Output: ${output}"
+        FAIL=$((FAIL + 1))
+    elif [ ! -s "${test_dir}/filter.called" ]; then
+        echo "  FAIL: DEBUG+CLI-WARN did not call log_filter_stream"
+        FAIL=$((FAIL + 1))
+    elif [ -z "$runner_pid" ] || \
+         ! grep -Fq -- "-F --pid=${runner_pid} ${test_dir}/app.log" <<< "$args"; then
+        echo "  FAIL: DEBUG+CLI-WARN tail arguments changed"
+        echo "   Args: ${args}"
+        FAIL=$((FAIL + 1))
+    elif ! grep -Fq 'PID_OK=1' <<< "$args"; then
+        echo "  FAIL: DEBUG+CLI-WARN tail --pid does not match the shell PID"
+        FAIL=$((FAIL + 1))
+    else
+        echo "  PASS: DEBUG container level with CLI WARN filters CLI INFO"
         PASS=$((PASS + 1))
     fi
 
@@ -945,6 +1019,8 @@ echo ""
 test_follow_vpn_log_filters_non_debug
 echo ""
 test_follow_vpn_log_debug_is_raw
+echo ""
+test_follow_vpn_log_cli_level_overrides_debug
 echo ""
 test_cleanup_kills_real_tail_pid
 echo ""

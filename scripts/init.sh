@@ -13,9 +13,10 @@ setup_traps
 # Configuration defaults — all provided by config_bootstrap() above
 # =============================================================================
 
-# Derive ADGUARD_DEBUG_LOGGING from SHOW_LOG_LEVEL (internal, not user-set).
-# When SHOW_LOG_LEVEL=DEBUG, enable AdGuard CLI debug logging.
-if [ "${ADGUARD_SHOW_LOG_LEVEL:-INFO}" = "DEBUG" ]; then
+# Derive ADGUARD_DEBUG_LOGGING from the forwarded CLI level (internal, not
+# user-set). ADGUARD_CLI_LOG_LEVEL takes precedence; when it is empty it
+# inherits ADGUARD_SHOW_LOG_LEVEL.
+if [ "${ADGUARD_CLI_LOG_LEVEL:-${ADGUARD_SHOW_LOG_LEVEL:-INFO}}" = "DEBUG" ]; then
     export ADGUARD_DEBUG_LOGGING="on"
 else
     export ADGUARD_DEBUG_LOGGING="off"

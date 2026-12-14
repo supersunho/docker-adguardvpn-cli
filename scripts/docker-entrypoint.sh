@@ -275,7 +275,8 @@ follow_vpn_log() {
     done
     if [ -f "$LOG_FILE" ]; then
         log INFO "Log file ready"
-        if [ "${ADGUARD_SHOW_LOG_LEVEL,,}" = "debug" ]; then
+        local cli_level="${ADGUARD_CLI_LOG_LEVEL:-${ADGUARD_SHOW_LOG_LEVEL:-INFO}}"
+        if [ "${cli_level,,}" = "debug" ]; then
             exec tail -F --pid="$$" "$LOG_FILE"
         fi
         exec tail -F --pid="$$" "$LOG_FILE" > >(log_filter_stream)
