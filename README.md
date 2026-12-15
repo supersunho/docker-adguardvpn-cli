@@ -392,15 +392,15 @@ docker compose exec adguard-vpn-cli adguardvpn-cli list-locations
 
 ## UAT and platform status
 
-**Production release is on hold.** Pre-release `v2.1.1-beta.1` was built from `bc09ae49ee` with AdGuard VPN CLI `v1.8.3`. Test a candidate image for your platform before upgrading.
+**Production release is on hold.** Release candidate `v2.1.1-beta.3` is prepared from the `beta` branch with AdGuard VPN CLI `v1.8.3`. Test a candidate image for your platform before upgrading.
 
 | Platform | Build | Runtime evidence |
 | --- | --- | --- |
-| `linux/arm64` | Passed | CLI and nftables smoke checks passed on ARM64. Pre-auth admission returned `70`. |
-| `linux/amd64` | Passed | CLI and nftables smoke checks passed under Docker Desktop emulation. Pre-auth admission returned `70`. |
-| `linux/arm/v7` | Passed | The published image digest `sha256:8121a2e43ec944198f5e75fb37a3c63172c7eceddba14d2b4a700673bbc0c0b0` passed live TUN IPv4 tests in Docker on an ARM64 host with AArch32 execution and in a 32-bit ARM QEMU guest using TAP. Both allowed workload admission, carried HTTPS through `tun0`, resolved DNS over UDP and TCP, and blocked direct workload HTTPS on `eth0`. |
+| `linux/arm64` | Pending | Awaiting `v2.1.1-beta.3` candidate verification. |
+| `linux/amd64` | Pending | Awaiting `v2.1.1-beta.3` candidate verification. |
+| `linux/arm/v7` | Pending | Awaiting `v2.1.1-beta.3` candidate verification. |
 
-Testing on physical ARMv7 hardware is pending. The ARMv7 live tests above cover the published TUN IPv4 path. Restart or recreate may require browser device authorization. Pre-auth admission returns `70`.
+Platform verification for `v2.1.1-beta.3` is pending. The previous pre-release `v2.1.1-beta.1` passed ARM64 and AMD64 smoke checks and ARMv7 live TUN IPv4 tests, including workload admission, HTTPS through `tun0`, DNS over UDP and TCP, and direct workload HTTPS blocking on `eth0`. Testing on physical ARMv7 hardware remains pending. Restart or recreate may require browser device authorization. Pre-auth admission returns `70`.
 
 ## Troubleshooting
 
