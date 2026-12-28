@@ -1,5 +1,50 @@
 #!/usr/bin/env python3
-"""Hand-positioned SVG diagrams. Python 3 standard library only."""
+"""Hand-positioned SVG diagrams for README.md. Python 3 standard library only.
+
+Maintaining README diagrams
+---------------------------
+render.py is the single design source; docs/images/*.svg are generated outputs.
+Do not switch to Mermaid, Graphviz, or an automatic layout system without
+maintainer approval.
+
+Design rules:
+- One concept per diagram; explain detailed branches, exceptions, and procedures
+  in README prose. Keep the 760-unit viewBox width and identical heights for both
+  themes.
+- PALETTES defines light/dark colors: green for normal/allowed, red for
+  blocks/failures, amber for waiting/recovery, neutral for ordinary components.
+  Convey meaning through labels or icons as well as color.
+- Reuse card() (11-unit corners, 19-unit titles, 15-unit subtitles), panel()
+  (15-unit corners and group labels), the system sans-serif stack, and short
+  straight or orthogonal path() connectors. Use arrowheads for direction and
+  dashed lines only for paths that need to be distinguished.
+- Update README prose alongside diagrams whenever behavior, env defaults, or
+  platform scope changes.
+
+Diagram functions (registered in DIAGRAMS):
+- architecture(): Architecture
+- modes(): TUN and SOCKS5
+- startup(): Startup and authentication
+- oauth(): OAuth retry
+- firewall(): Preventive firewall
+- lifecycle(): Workload lifecycle
+- dns(): DNS protection
+- leak(): Leak protection
+- reconnect(): Smart Reconnect
+- identity(): Persistent identity
+
+Steps to update or add a diagram:
+1. Edit the matching function above, or add a function returning an SVG with a
+   title and description and register a unique slug in DIAGRAMS.
+2. Run `python3 docs/diagrams/render.py` and commit both render.py and all
+   regenerated docs/images/*.svg together.
+3. Embed new diagrams in README.md using a center-aligned <p> wrapping a
+   <picture> element: dark source ending in `-dark.svg` first, light source
+   ending in `.svg` second, then a fallback <img> with relative path, descriptive
+   alt text, and width="760" (copy an existing README diagram block).
+4. Run `python3 docs/diagrams/validate.py` (also enforced by visual-docs.yml)
+   and check the rendered images on GitHub in light and dark modes.
+"""
 from pathlib import Path
 from html import escape
 from math import atan2, sin, cos
