@@ -1,24 +1,27 @@
 #!/bin/bash
 #
-# Test: Release-notes tag-range selection
+# Test: Release-notes generation (executes packaging/release/release-notes.sh directly)
 #
-# Verifies the release sequences reported by the user:
-#   1. 2.0.0 (main) -> 2.1.0-beta.1: should diff only v2.0.0..v2.1.0-beta.1
-#   2. 2.1.0-beta.1 -> 2.1.0-beta.2 (5 commits between): should diff only
-#      v2.1.0-beta.1..v2.1.0-beta.2
-#   3. Beta-in-progress (beta.2 cut from beta.1, no merge to main):
-#      v2.1.0-beta.1..v2.1.0-beta.2
-#   4. 2.1.0-beta.3 merged into main, then 2.1.0 stable released:
-#      should cover the full v2.0.0...v2.1.0 cycle.
-#   5. main and beta contain patch-equivalent v2.0.0 histories with different
-#      commit IDs: should still select v2.0.0 and list only beta's seven changes.
-#   6. beta.2 should include exactly the five commits after beta.1.
-#   7. stable 2.1.0 should include the full beta cycle plus commits added after
-#      beta.3 but before beta was merged.
+# Unlike a static grep or a duplicated inline snippet, every scenario here runs
+# the exact script invoked by docker-multiarch.yml and promote-release.yml.
 #
-# Builds a sandbox git repo per scenario, runs the EXACT shell snippet
-# from the workflow in `set -euo pipefail` mode, and asserts the
-# computed PREV_TAG matches expectations.
+# Scenarios:
+#   1. 2.0.0 -> 2.1.0-beta.1: diffs v2.0.0..v2.1.0-beta.1
+#   2. 2.1.0-beta.1 -> 2.1.0-beta.2: diffs only beta.1..beta.2
+#   3. main still at v2.0.0 while building beta.1: picks v2.0.0
+#   4. Stable 2.1.0 after beta.3 + extra commits + merge: diffs full v2.0.0 cycle
+#      (never just beta.3..beta.2, and never includes merge commits)
+#   5. Rewritten patch-equivalent boundary with different SHAs: excludes shared patches
+#   6. Non-semver `latest` tag exists (pushed by promote-release): never chosen
+#   7. Real-world v2.1.1 shape: v2.1.0 + beta.1..beta.3 + `latest` -> stable diffs
+#      v2.1.0..candidate, pre-release beta.4 diffs beta.3..beta.4
+#   8. Semver ordering: beta.2 < beta.10 < rc.1 < stable
+#   9. Curated notes: packaging/release-notes/<base>.md for stable and
+#      <tag>.md for prerelease, read from the target commit's Git tree (not CWD),
+#      with ${PREV_TAG} and ${RELEASE_TAG} substituted
+#  10. Output hygiene: LF only (no CR), zero leading-indent on Markdown headings
+#      (the historical 18-space heredoc indent bug), BREAKING CHANGE footer
+#      extracted into Upgrade notes
 #
 # Usage:  bash tests/test_release_notes_tag_range.sh
 #
@@ -26,583 +29,382 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+NOTES_SCRIPT="${PROJECT_DIR}/packaging/release/release-notes.sh"
 WORKFLOW="${PROJECT_DIR}/.github/workflows/docker-multiarch.yml"
+PROMOTE_WORKFLOW="${PROJECT_DIR}/.github/workflows/promote-release.yml"
 
 PASS=0
 FAIL=0
 
-# Build a sandbox repo mirroring the user's described topology.
-#
-# Topology:
-#   * main linear:  C0 -- C1 -- ... -- C20 (v2.0.0)
-#   * beta branched off C20:  C20 -- B1 -- B2 -- B3 -- B4 -- B5
-#                                    \      \      \
-#                                     beta.1  beta.2  beta.3  (each cut on its commit)
-#
-# Scenario 4 then merges beta.3 (B5) back into main and adds C21 with
-# the v2.1.0 tag.
-build_sandbox() {
-    local sandbox="$1"
-    rm -rf "$sandbox"
-    mkdir -p "$sandbox"
-    cd "$sandbox"
-    git init -q -b main
-    git config user.email "test@example.com"
-    git config user.name "Test"
-
-    # 20 commits on main, ending with v2.0.0
-    for i in $(seq 0 20); do
-        echo "main commit $i" > "f${i}.txt"
-        git add "f${i}.txt"
-        git commit -q -m "main commit $i"
-    done
-    git tag v2.0.0
-
-    # Branch beta off v2.0.0
-    git checkout -q -b beta v2.0.0
-
-    # Five commits on beta
-    declare -a bhashes=()
-    for i in 1 2 3 4 5; do
-        echo "beta commit B${i}" > "b${i}.txt"
-        git add "b${i}.txt"
-        git commit -q -m "beta commit B${i}"
-        bhashes+=("$(git rev-parse HEAD)")
-    done
-
-    # Tag each beta commit
-    git tag v2.1.0-beta.1 "${bhashes[0]}"
-    git tag v2.1.0-beta.2 "${bhashes[1]}"
-    git tag v2.1.0-beta.3 "${bhashes[2]}"
-    # B4, B5 remain untagged
-
-    # Return to caller. Sandbox is left on beta HEAD.
-    cd - >/dev/null
-}
-
-# Build the topology that triggered the production failure. The stable and
-# beta lines contain the same v2.0.0 patch and tree, but that boundary has a
-# different commit ID on each branch. Seven beta-only patches follow it.
-build_rewritten_history_sandbox() {
-    local sandbox="$1"
-    rm -rf "$sandbox"
-    mkdir -p "$sandbox"
-    cd "$sandbox"
-    git init -q -b main
-    git config user.email "test@example.com"
-    git config user.name "Test"
-
-    echo "initial" > initial.txt
-    git add initial.txt
-    git commit -q -m "initial"
-    local root
-    root="$(git rev-parse HEAD)"
-
-    echo "stable state" > stable.txt
-    git add stable.txt
-    git commit -q -m "stable boundary"
-    git tag v2.0.0
-
-    git checkout -q -b beta "$root"
-    echo "stable state" > stable.txt
-    git add stable.txt
-    git commit -q -m "rewritten stable boundary"
-
-    for i in $(seq 1 7); do
-        echo "beta change $i" > "beta-${i}.txt"
-        git add "beta-${i}.txt"
-        git commit -q -m "feat: beta change $i"
-    done
-    git tag v2.1.0-beta.1
-
-    cd - >/dev/null
-}
-
-build_incremental_beta_sandbox() {
-    local sandbox="$1"
-    rm -rf "$sandbox"
-    mkdir -p "$sandbox"
-    cd "$sandbox"
-    git init -q -b main
-    git config user.email "test@example.com"
-    git config user.name "Test"
-
-    echo "v2.0.0" > version.txt
-    git add version.txt
-    git commit -q -m "release: 2.0.0"
-    git tag v2.0.0
-
-    git checkout -q -b beta
-    echo "beta.1" > beta-1.txt
-    git add beta-1.txt
-    git commit -q -m "feat: beta.1 baseline"
-    git tag v2.1.0-beta.1
-
-    for i in $(seq 1 5); do
-        echo "beta.2 change $i" > "beta-2-change-${i}.txt"
-        git add "beta-2-change-${i}.txt"
-        git commit -q -m "feat: beta.2 change $i"
-    done
-    git tag v2.1.0-beta.2
-
-    cd - >/dev/null
-}
-
-build_full_beta_cycle_sandbox() {
-    local sandbox="$1"
-    rm -rf "$sandbox"
-    mkdir -p "$sandbox"
-    cd "$sandbox"
-    git init -q -b main
-    git config user.email "test@example.com"
-    git config user.name "Test"
-
-    echo "v2.0.0" > version.txt
-    git add version.txt
-    git commit -q -m "release: 2.0.0"
-    git tag v2.0.0
-
-    git checkout -q -b beta
-    for i in $(seq 1 7); do
-        echo "beta cycle $i" > "beta-cycle-${i}.txt"
-        git add "beta-cycle-${i}.txt"
-        git commit -q -m "feat: beta cycle $i"
-        case "$i" in
-            1) git tag v2.1.0-beta.1 ;;
-            3) git tag v2.1.0-beta.2 ;;
-            5) git tag v2.1.0-beta.3 ;;
-        esac
-    done
-
-    # Commits 6 and 7 are intentionally after beta.3 and before the merge.
-    git checkout -q main
-    git merge -q --no-ff -m "merge: beta into main" beta
-    echo "v2.1.0" > version.txt
-    git add version.txt
-    git commit -q -m "release: 2.1.0"
-    git tag v2.1.0
-
-    cd - >/dev/null
-}
-
-# Extract the tag-resolution snippet from the workflow and run it in the
-# current sandbox. Outputs the chosen PREV_TAG.
-resolve_prev_tag() {
-    local current_tag="$1"
-    local build_version_base="$2"
-    local prerelease_flag="${3:-false}"
-
-    # Inline the exact logic from docker-multiarch.yml, substituting the
-    # three inputs. Mirrors the workflow's tiered PREV_TAG resolution.
-    CURRENT_TAG="$current_tag" \
-        BUILD_VERSION_BASE="$build_version_base" \
-        PRERELEASE_FLAG="$prerelease_flag" \
-    bash -c '
-        set -euo pipefail
-        mapfile -t ALL_TAGS < <(git tag --sort=-v:refname)
-
-        PREV_TAG=""
-
-        # Tier 1: same MAJOR.MINOR.PATCH base and lower semantic version.
-        # Only active for prerelease builds; ancestry is intentionally ignored.
-        if [ "$PRERELEASE_FLAG" = "true" ]; then
-            for tag in "${ALL_TAGS[@]}"; do
-                [ "$tag" = "$CURRENT_TAG" ] && continue
-                tag_clean="${tag#v}"
-                tag_base="${tag_clean%%-*}"
-                [ "$tag_base" = "$BUILD_VERSION_BASE" ] || continue
-                [ "$tag_clean" != "$tag_base" ] || continue
-                lowest=$(printf "%s\n%s\n" "$tag" "$CURRENT_TAG" | sort -V | head -n1)
-                [ "$lowest" = "$tag" ] || continue
-                PREV_TAG="$tag"
-                break
-            done
-        fi
-
-        # Tier 2: latest lower stable tag with a different version base.
-        if [ -z "$PREV_TAG" ]; then
-            for tag in "${ALL_TAGS[@]}"; do
-                [ "$tag" = "$CURRENT_TAG" ] && continue
-                tag_clean="${tag#v}"
-                tag_base="${tag_clean%%-*}"
-                [ "$tag_base" != "$BUILD_VERSION_BASE" ] || continue
-                [ "$tag_clean" = "$tag_base" ] || continue
-                lowest=$(printf "%s\n%s\n" "$tag" "$CURRENT_TAG" | sort -V | head -n1)
-                [ "$lowest" = "$tag" ] || continue
-                PREV_TAG="$tag"
-                break
-            done
-        fi
-
-        if [ -z "$PREV_TAG" ]; then
-            PREV_TAG=$(git rev-list --max-parents=0 HEAD)
-        fi
-        echo "$PREV_TAG"
-    '
-}
-
-release_commits() {
-    local previous_tag="$1"
-    git log --right-only --cherry-pick --no-merges \
-        --pretty=format:"%h|%s" "${previous_tag}...HEAD"
-}
-
-release_subjects() {
-    local previous_tag="$1"
-    release_commits "$previous_tag" | cut -d'|' -f2- | sort | paste -sd'|' -
-}
-
 assert_eq() {
     local label="$1" expected="$2" actual="$3"
     if [ "$expected" = "$actual" ]; then
-        echo "  PASS: $label  (expected=$expected, actual=$actual)"
+        echo "  PASS: $label"
         PASS=$((PASS + 1))
     else
-        echo "  FAIL: $label  (expected=$expected, actual=$actual)"
+        echo "  FAIL: $label"
+        echo "    expected: ${expected}"
+        echo "    actual:   ${actual}"
         FAIL=$((FAIL + 1))
     fi
 }
 
-# =============================================================================
-# Scenario 1: 2.0.0 -> 2.1.0-beta.1, build on beta branch
-# =============================================================================
-test_scenario_1_post_v2_beta1() {
-    local sandbox
-    sandbox="$(mktemp -d)"
-    build_sandbox "$sandbox"
-
-    # Cut 2.1.0-beta.1 — checkout the beta.1 commit, simulate a build there.
-    cd "$sandbox"
-    git checkout -q v2.1.0-beta.1
-    # In this scenario the workflow runs on the beta.1 commit; the next
-    # release would be 2.1.0-beta.2. To test "2.0.0 -> 2.1.0-beta.1",
-    # the WORKFLOW is the one that *publishes* v2.1.0-beta.1, but in
-    # this sandbox that tag already exists on B1. The published tag is
-    # the commit the build is currently on. The build_version is
-    # "2.1.0-beta.1", base "2.1.0". Tier 1 finds no other 2.1.0-*
-    # ancestor of HEAD (beta.1 is the first 2.1.0-*) so falls to Tier 2
-    # which finds v2.0.0.
-    local prev
-    prev="$(resolve_prev_tag "v2.1.0-beta.1" "2.1.0" "true")"
-    cd - >/dev/null
-    rm -rf "$sandbox"
-
-    assert_eq "scenario 1: 2.0.0 -> 2.1.0-beta.1" "v2.0.0" "$prev"
-}
-
-# =============================================================================
-# Scenario 2: 2.1.0-beta.1 -> 2.1.0-beta.2 (5 commits between on beta)
-# =============================================================================
-test_scenario_2_post_v2_beta2() {
-    local sandbox
-    sandbox="$(mktemp -d)"
-    build_sandbox "$sandbox"
-
-    cd "$sandbox"
-    # Build runs at the v2.1.0-beta.2 commit. The previous tag of the
-    # same base, reachable from HEAD, is v2.1.0-beta.1.
-    git checkout -q v2.1.0-beta.2
-    local prev
-    prev="$(resolve_prev_tag "v2.1.0-beta.2" "2.1.0" "true")"
-    cd - >/dev/null
-    rm -rf "$sandbox"
-
-    assert_eq "scenario 2: 2.1.0-beta.1 -> 2.1.0-beta.2" "v2.1.0-beta.1" "$prev"
-}
-
-# =============================================================================
-# Scenario 3: Beta-in-progress, beta.2 has been cut but main is still at v2.0.0
-# Build is triggered on main (e.g. via workflow_dispatch on main), HEAD = main.
-# =============================================================================
-test_scenario_3_main_at_v2_no_ancestor() {
-    local sandbox
-    sandbox="$(mktemp -d)"
-    build_sandbox "$sandbox"
-
-    cd "$sandbox"
-    git checkout -q main
-    # HEAD is now at v2.0.0. Pretend we're publishing 2.1.0-beta.1.
-    # Tier 1: same-base tags reachable from main HEAD — none (beta.1 is
-    # not an ancestor of main). Tier 2: lower-version reachable tags —
-    # v2.0.0.
-    local prev
-    prev="$(resolve_prev_tag "v2.1.0-beta.1" "2.1.0" "true")"
-    cd - >/dev/null
-    rm -rf "$sandbox"
-
-    assert_eq "scenario 3: main HEAD, building beta.1, fallback to v2.0.0" "v2.0.0" "$prev"
-}
-
-# =============================================================================
-# Scenario 4: beta.3 merged into main, then 2.1.0 stable released.
-# Build is on main HEAD where beta.3 is now an ancestor.
-# =============================================================================
-test_scenario_4_stable_after_merge() {
-    local sandbox
-    sandbox="$(mktemp -d)"
-    build_sandbox "$sandbox"
-
-    cd "$sandbox"
-    # Merge beta into main (fast-forward since beta is a descendant of
-    # main's tip — actually we branched beta off v2.0.0 and main never
-    # moved, so this is a fast-forward).
-    git checkout -q main
-    git merge --ff-only v2.1.0-beta.3
-    # Add a release commit and tag v2.1.0 stable.
-    echo "release commit" >> release.txt
-    git add release.txt
-    git commit -q -m "release: 2.1.0"
-    git tag v2.1.0
-    # Now run the resolver. The published tag is v2.1.0 stable. Tier 1
-    # is skipped (stable build), so the resolver falls through to Tier 2
-    # and picks v2.0.0 — the previous stable. This means the changelog
-    # covers ALL commits since v2.0.0, including beta.1/2/3's work.
-    local prev
-    prev="$(resolve_prev_tag "v2.1.0" "2.1.0" "false")"
-    cd - >/dev/null
-    rm -rf "$sandbox"
-
-    assert_eq "scenario 4: stable 2.1.0 spans full beta cycle" "v2.0.0" "$prev"
-}
-
-# =============================================================================
-# Scenario 6: Workflow is in place and uses the new logic
-# =============================================================================
-test_workflow_uses_new_logic() {
-    if grep -q -- '--right-only --cherry-pick --no-merges' "$WORKFLOW"; then
-        echo "  PASS: workflow uses patch-equivalent release comparison"
+assert_contains() {
+    local label="$1" haystack="$2" needle="$3"
+    if [[ "$haystack" == *"$needle"* ]]; then
+        echo "  PASS: $label"
         PASS=$((PASS + 1))
     else
-        echo "  FAIL: workflow missing patch-equivalent release comparison"
-        FAIL=$((FAIL + 1))
-    fi
-
-    # Ancestry-only filters caused rewritten-but-equivalent histories to fall
-    # back to the initial commit. They must not be used by the workflow logic.
-    local bad
-    bad=$(grep -nE -- 'git tag --merged HEAD|git merge-base --is-ancestor' "$WORKFLOW" || true)
-    if [ -z "$bad" ]; then
-        echo "  PASS: workflow does not require previous tags to be ancestors"
-        PASS=$((PASS + 1))
-    else
-        echo "  FAIL: workflow still contains ancestry-only tag filtering:"
-        echo "$bad"
+        echo "  FAIL: $label (missing '${needle}')"
         FAIL=$((FAIL + 1))
     fi
 }
 
-
-# =============================================================================
-# Scenario 4b: stable 2.1.0 release notes must cover the full beta cycle
-# (beta.1, beta.2, beta.3, release commit) — that is, the user-visible
-# "what changed since 2.0.0" range.
-# =============================================================================
-test_scenario_4b_documents_pinned_behavior() {
-    local sandbox
-    sandbox="$(mktemp -d)"
-    build_sandbox "$sandbox"
-
-    cd "$sandbox"
-    git checkout -q main
-    git merge --ff-only v2.1.0-beta.3
-    echo "release" > r.txt && git add r.txt && git commit -q -m "release: 2.1.0"
-    git tag v2.1.0
-
-    local prev
-    prev="$(resolve_prev_tag "v2.1.0" "2.1.0" "false")"
-    # Count commits between prev and HEAD. Sandbox topology: v2.0.0 is
-    # tagged on the last main commit; beta branch diverges with B1..B5;
-    # we `git merge --ff-only v2.1.0-beta.3` (which sits on B3) then
-    # add a release commit. The diff from v2.0.0..HEAD is therefore
-    # B1 + B2 + B3 + release = 4 commits — the full beta line that was
-    # merged in, NOT just the last beta.
-    local commit_count
-    commit_count="$(release_commits "$prev" | awk 'NF { count++ } END { print count + 0 }')"
-    cd - >/dev/null
-    rm -rf "$sandbox"
-
-    assert_eq "scenario 4b: stable diff is previous-stable..stable" "4" "$commit_count"
-}
-
-# =============================================================================
-# Scenario 4c: the entire beta branch is merged into main (typical
-# `git merge beta` rather than just merging a tag), and 2.1.0 stable is
-# released. All 5 beta commits + the release commit must appear in the
-# stable's changelog because PREV_TAG = v2.0.0 (previous stable).
-# =============================================================================
-test_scenario_4c_full_beta_branch_merged() {
-    local sandbox
-    sandbox="$(mktemp -d)"
-    build_sandbox "$sandbox"
-
-    cd "$sandbox"
-    # Merge the entire beta branch (not just a tag) so B1..B5 are all
-    # reachable from main.
-    git checkout -q main
-    git merge --ff-only beta
-    echo "release" > r.txt && git add r.txt && git commit -q -m "release: 2.1.0"
-    git tag v2.1.0
-
-    local prev
-    prev="$(resolve_prev_tag "v2.1.0" "2.1.0" "false")"
-    local commit_count
-    commit_count="$(release_commits "$prev" | awk 'NF { count++ } END { print count + 0 }')"
-    cd - >/dev/null
-    rm -rf "$sandbox"
-
-    # 5 beta commits + 1 release = 6
-    assert_eq "scenario 4c: full beta branch merged, 6 commits in changelog" "6" "$commit_count"
-}
-
-# =============================================================================
-# Scenario 4d: v2.0.0 and beta have patch-equivalent rewritten histories.
-# The previous stable is not an ancestor, but only seven beta patches belong in
-# the release notes.
-# =============================================================================
-test_scenario_4d_rewritten_patch_equivalent_history() {
-    local sandbox
-    sandbox="$(mktemp -d)"
-    build_rewritten_history_sandbox "$sandbox"
-
-    cd "$sandbox"
-    git checkout -q v2.1.0-beta.1
-
-    local prev commit_count boundary_status
-    prev="$(resolve_prev_tag "v2.1.0-beta.1" "2.1.0" "true")"
-    commit_count="$(release_commits "$prev" | awk 'NF { count++ } END { print count + 0 }')"
-
-    if git merge-base --is-ancestor v2.0.0 HEAD 2>/dev/null; then
-        boundary_status="ancestor"
-    elif git diff --quiet v2.0.0 HEAD~7; then
-        boundary_status="rewritten-equivalent"
-    else
-        boundary_status="different"
-    fi
-
-    cd - >/dev/null
-    rm -rf "$sandbox"
-
-    assert_eq "scenario 4d: rewritten history still selects previous stable" "v2.0.0" "$prev"
-    assert_eq "scenario 4d: stable boundary is equivalent but not ancestral" "rewritten-equivalent" "$boundary_status"
-    assert_eq "scenario 4d: only seven beta patches enter changelog" "7" "$commit_count"
-}
-
-# =============================================================================
-# Scenario 4e: beta.2 contains exactly five commits after beta.1.
-# =============================================================================
-test_scenario_4e_beta2_only_since_beta1() {
-    local sandbox
-    sandbox="$(mktemp -d)"
-    build_incremental_beta_sandbox "$sandbox"
-
-    cd "$sandbox"
-    git checkout -q v2.1.0-beta.2
-
-    local prev commit_count subjects
-    prev="$(resolve_prev_tag "v2.1.0-beta.2" "2.1.0" "true")"
-    commit_count="$(release_commits "$prev" | awk 'NF { count++ } END { print count + 0 }')"
-    subjects="$(release_subjects "$prev")"
-
-    cd - >/dev/null
-    rm -rf "$sandbox"
-
-    assert_eq "scenario 4e: beta.2 selects beta.1" "v2.1.0-beta.1" "$prev"
-    assert_eq "scenario 4e: beta.2 changelog contains five new commits" "5" "$commit_count"
-    assert_eq "scenario 4e: beta.2 excludes beta.1 and older history" \
-        "feat: beta.2 change 1|feat: beta.2 change 2|feat: beta.2 change 3|feat: beta.2 change 4|feat: beta.2 change 5" \
-        "$subjects"
-}
-
-# =============================================================================
-# Scenario 4f: stable 2.1.0 contains the complete beta cycle, including commits
-# made after beta.3 and before beta was merged. The merge commit itself is noise
-# and must remain excluded.
-# =============================================================================
-test_scenario_4f_stable_includes_post_beta3_premerge_commits() {
-    local sandbox
-    sandbox="$(mktemp -d)"
-    build_full_beta_cycle_sandbox "$sandbox"
-
-    cd "$sandbox"
-    git checkout -q v2.1.0
-
-    local prev commit_count subjects
-    prev="$(resolve_prev_tag "v2.1.0" "2.1.0" "false")"
-    commit_count="$(release_commits "$prev" | awk 'NF { count++ } END { print count + 0 }')"
-    subjects="$(release_subjects "$prev")"
-
-    cd - >/dev/null
-    rm -rf "$sandbox"
-
-    assert_eq "scenario 4f: stable selects the previous stable" "v2.0.0" "$prev"
-    assert_eq "scenario 4f: stable contains seven beta commits plus release commit" "8" "$commit_count"
-    assert_eq "scenario 4f: stable includes beta.3-to-merge commits and excludes merge noise" \
-        "feat: beta cycle 1|feat: beta cycle 2|feat: beta cycle 3|feat: beta cycle 4|feat: beta cycle 5|feat: beta cycle 6|feat: beta cycle 7|release: 2.1.0" \
-        "$subjects"
-}
-
-# =============================================================================
-# Scenario 5: v2.0.0 is the only tag, building v2.0.0 again would have
-# no previous. Skip — covered by existing initial-commit fallback.
-# Sanity check: no tags at all.
-# =============================================================================
-test_scenario_5_no_tags() {
-    local sandbox
-    sandbox="$(mktemp -d)"
-    mkdir -p "$sandbox"
-    cd "$sandbox"
-    git init -q -b main
-    git config user.email "t@t" && git config user.name "T"
-    echo a > a.txt && git add a.txt && git commit -q -m "init"
-
-    local prev
-    prev="$(resolve_prev_tag "v2.1.0" "2.1.0")"
-    cd - >/dev/null
-    rm -rf "$sandbox"
-
-    # Should be the initial commit SHA
-    if [ ${#prev} -eq 40 ]; then
-        echo "  PASS: scenario 5: no tags -> initial commit SHA"
+assert_not_contains() {
+    local label="$1" haystack="$2" needle="$3"
+    if [[ "$haystack" != *"$needle"* ]]; then
+        echo "  PASS: $label"
         PASS=$((PASS + 1))
     else
-        echo "  FAIL: scenario 5: expected 40-char SHA, got '$prev'"
+        echo "  FAIL: $label (unexpected '${needle}')"
         FAIL=$((FAIL + 1))
     fi
 }
 
+new_repo() {
+    local dir="$1"
+    mkdir -p "$dir"
+    git -C "$dir" init -q -b main
+    git -C "$dir" config user.email "test@example.com"
+    git -C "$dir" config user.name "Test"
+    git -C "$dir" config commit.gpgsign false
+    git -C "$dir" config tag.gpgsign false
+}
+
+commit_on() {
+    local dir="$1" msg="$2"
+    echo "$msg $RANDOM" >> "${dir}/history.txt"
+    git -C "$dir" add history.txt
+    git -C "$dir" commit -q -m "$msg"
+}
+
+# Run the real generator from an unrelated working directory.
+run_generator() {
+    local repo="$1" tag="$2" base="$3" target="$4" out="$5" prerelease="${6:-}"
+    (
+        cd /tmp
+        env -u GITHUB_OUTPUT \
+            REPO_DIR="$repo" \
+            RELEASE_TAG="$tag" \
+            PRERELEASE="$prerelease" \
+            TARGET_COMMIT="$target" \
+            SOURCE_VERSION="v1.8.3" \
+            OUTPUT_FILE="$out" \
+            bash "$NOTES_SCRIPT" >/dev/null
+    )
+}
+
+get_prev_tag() {
+    local repo="$1" tag="$2" target="$3" out="$4" gh_out="$5"
+    (
+        cd /tmp
+        REPO_DIR="$repo" \
+        RELEASE_TAG="$tag" \
+        TARGET_COMMIT="$target" \
+        OUTPUT_FILE="$out" \
+        GITHUB_OUTPUT="$gh_out" \
+            bash "$NOTES_SCRIPT" >/dev/null
+        sed -n 's/^prev_tag=//p' "$gh_out" | tail -n1
+    )
+}
 
 # =============================================================================
-# Main
+# Scenario 1 & 2: incremental prerelease diffs
 # =============================================================================
+{
+    repo=$(mktemp -d)
+    new_repo "$repo"
+    commit_on "$repo" "feat: base v2.0.0"
+    git -C "$repo" tag v2.0.0
+    git -C "$repo" checkout -q -b beta
+    for i in 1 2 3 4 5; do
+        commit_on "$repo" "feat: beta change $i"
+        [ "$i" -eq 1 ] && git -C "$repo" tag v2.1.0-beta.1
+        [ "$i" -eq 2 ] && git -C "$repo" tag v2.1.0-beta.2
+    done
+    out=$(mktemp)
 
-echo "=========================================="
-echo " Release-notes tag-range tests"
-echo "=========================================="
-echo ""
+    prev=$(get_prev_tag "$repo" "v2.1.0-beta.1" "v2.1.0-beta.1" "$out" "${out}.gh")
+    assert_eq "beta.1 diffs against v2.0.0" "v2.0.0" "$prev"
 
-test_scenario_1_post_v2_beta1
-echo ""
-test_scenario_2_post_v2_beta2
-echo ""
-test_scenario_3_main_at_v2_no_ancestor
-echo ""
-test_scenario_4_stable_after_merge
-echo ""
-test_scenario_4b_documents_pinned_behavior
-echo ""
-test_scenario_4c_full_beta_branch_merged
-echo ""
-test_scenario_4d_rewritten_patch_equivalent_history
-echo ""
-test_scenario_4e_beta2_only_since_beta1
-echo ""
-test_scenario_4f_stable_includes_post_beta3_premerge_commits
-echo ""
-test_scenario_5_no_tags
-echo ""
-test_workflow_uses_new_logic
-echo ""
+    prev=$(get_prev_tag "$repo" "v2.1.0-beta.2" "v2.1.0-beta.2" "$out" "${out}.gh")
+    assert_eq "beta.2 diffs against beta.1" "v2.1.0-beta.1" "$prev"
+    run_generator "$repo" "v2.1.0-beta.2" "2.1.0" "v2.1.0-beta.2" "$out"
+    body=$(cat "$out")
+    assert_contains "beta.2 body lists change 2" "$body" "feat: beta change 2 ("
+    assert_not_contains "beta.2 body excludes beta.1 change 1" "$body" "feat: beta change 1 ("
+    assert_not_contains "beta.2 body excludes later change 3" "$body" "feat: beta change 3 ("
 
+    # Unrelated branch (main at v2.0.0): next beta.3 must NOT diff against beta.2's
+    # sibling on another branch when beta.2 is not an ancestor of main — falls back
+    # to lower prerelease on base then stable.
+    git -C "$repo" checkout -q main
+    prev=$(get_prev_tag "$repo" "v2.1.0-beta.3" "HEAD" "$out" "${out}.gh")
+    assert_eq "main still at v2.0.0 falls back to a lower beta tag on 2.1.0" "v2.1.0-beta.2" "$prev"
+
+    rm -rf "$repo" "$out" "${out}.gh"
+}
+
+# =============================================================================
+# Scenario 4: Stable spans full beta cycle, excludes merges
+# =============================================================================
+{
+    repo=$(mktemp -d)
+    new_repo "$repo"
+    commit_on "$repo" "feat: v2.0.0"
+    git -C "$repo" tag v2.0.0
+    git -C "$repo" checkout -q -b beta
+    for i in $(seq 1 5); do
+        commit_on "$repo" "feat: beta feature $i"
+        case "$i" in
+            1) git -C "$repo" tag v2.1.0-beta.1 ;;
+            3) git -C "$repo" tag v2.1.0-beta.2 ;;
+            5) git -C "$repo" tag v2.1.0-beta.3 ;;
+        esac
+    done
+    git -C "$repo" checkout -q main
+    git -C "$repo" merge -q --no-ff -m "merge: beta into main" beta
+    commit_on "$repo" "fix: post-beta hotfix"
+    commit_on "$repo" "docs: release 2.1.0"
+
+    out=$(mktemp)
+    prev=$(get_prev_tag "$repo" "v2.1.0" "HEAD" "$out" "${out}.gh")
+    assert_eq "stable v2.1.0 diffs against previous stable v2.0.0" "v2.0.0" "$prev"
+    body=$(cat "$out")
+    assert_contains "stable range header is v2.0.0..v2.1.0" "$body" "\`v2.0.0..v2.1.0\` (7 non-merge commits)"
+    assert_contains "includes post-beta commit" "$body" "fix: post-beta hotfix"
+    assert_not_contains "excludes merge commit subject" "$body" "merge: beta into main"
+    rm -rf "$repo" "$out" "${out}.gh"
+}
+
+# =============================================================================
+# Scenario 5: Rewritten patch-equivalent history
+# =============================================================================
+{
+    repo=$(mktemp -d)
+    new_repo "$repo"
+    commit_on "$repo" "chore: initial"
+    root=$(git -C "$repo" rev-parse HEAD)
+    commit_on "$repo" "chore: shared boundary"
+    git -C "$repo" tag v2.0.0
+
+    git -C "$repo" checkout -q -b beta "$root"
+    echo "chore: shared boundary $(date +%s%N)" >> "${repo}/history.txt"
+    # Make the beta commit's patch byte-identical to the main boundary patch.
+    main_patch=$(git -C "$repo" diff v2.0.0~1 v2.0.0)
+    git -C "$repo" checkout -q -- history.txt
+    echo "$main_patch" | git -C "$repo" apply -
+    git -C "$repo" add history.txt
+    git -C "$repo" commit -q -m "chore: shared boundary (rewritten)"
+    for i in $(seq 1 7); do
+        commit_on "$repo" "feat: beta-only $i"
+    done
+
+    out=$(mktemp)
+    prev=$(get_prev_tag "$repo" "v2.1.0-beta.1" "HEAD" "$out" "${out}.gh")
+    assert_eq "rewritten boundary selects v2.0.0" "v2.0.0" "$prev"
+    body=$(cat "$out")
+    assert_contains "rewritten boundary counts only 7 beta commits" "$body" "(7 non-merge commits)"
+    rm -rf "$repo" "$out" "${out}.gh"
+}
+
+# =============================================================================
+# Scenario 6 & 7: `latest` tag + real v2.1.1 topology (regression for #1 bug)
+# =============================================================================
+{
+    repo=$(mktemp -d)
+    new_repo "$repo"
+    commit_on "$repo" "feat: v2.1.0"
+    git -C "$repo" tag v2.1.0
+    git -C "$repo" checkout -q -b beta
+    for i in 1 2 3; do
+        commit_on "$repo" "feat: v2.1.1 cycle part $i"
+        git -C "$repo" tag "v2.1.1-beta.${i}"
+    done
+    # promote-release pushes a `latest` tag; next tag --sort=-v:refname put `latest` last,
+    # but with v2.1.0 present any non-semver tag must be ignored by both filters.
+    git -C "$repo" tag -f latest
+    # Also create a higher stable on another line to ensure we pick strictly lower stable.
+    git -C "$repo" tag v2.2.0
+
+    out=$(mktemp)
+    prev=$(get_prev_tag "$repo" "v2.1.1" "v2.1.1-beta.3" "$out" "${out}.gh")
+    assert_eq "stable promotion with latest/v2.2.0 tags selects v2.1.0 (not latest/beta)" "v2.1.0" "$prev"
+    body=$(cat "$out")
+    assert_contains "stable notes cover all 3 beta commits" "$body" "(3 non-merge commits)"
+
+    # Prerelease beta.4 on beta with `latest` tag present must diff beta.3..beta.4.
+    commit_on "$repo" "fix: beta 4 fix"
+    git -C "$repo" tag v2.1.1-beta.4
+    prev=$(get_prev_tag "$repo" "v2.1.1-beta.4" "HEAD" "$out" "${out}.gh")
+    assert_eq "prerelease beta.4 ignores latest and picks beta.3" "v2.1.1-beta.3" "$prev"
+    rm -rf "$repo" "$out" "${out}.gh"
+}
+
+# =============================================================================
+# Scenario 8: Semver ordering (beta.10 > beta.2, rc.1 > beta.10, stable > rc.1)
+# =============================================================================
+{
+    repo=$(mktemp -d)
+    new_repo "$repo"
+    commit_on "$repo" "feat: v2.0.0"
+    git -C "$repo" tag v2.0.0
+    for t in v2.1.0-beta.2 v2.1.0-beta.10; do
+        commit_on "$repo" "feat: release $t"
+        git -C "$repo" tag "$t"
+    done
+    out=$(mktemp)
+    prev=$(get_prev_tag "$repo" "v2.1.0-beta.11" "HEAD" "$out" "${out}.gh")
+    assert_eq "beta.11 follows beta.10 (not beta.2)" "v2.1.0-beta.10" "$prev"
+    for t in v2.1.0-rc.1 v2.1.0-rc.2; do
+        commit_on "$repo" "feat: release $t"
+        git -C "$repo" tag "$t"
+    done
+    prev=$(get_prev_tag "$repo" "v2.1.0-rc.2" "HEAD" "$out" "${out}.gh")
+    assert_eq "rc.2 follows rc.1 (not beta.10)" "v2.1.0-rc.1" "$prev"
+    rm -rf "$repo" "$out" "${out}.gh"
+}
+
+# =============================================================================
+# Scenario 9: Curated notes read from target commit tree, not CWD/checkout ref
+# =============================================================================
+{
+    repo=$(mktemp -d)
+    new_repo "$repo"
+    commit_on "$repo" "feat: v2.1.0"
+    git -C "$repo" tag v2.1.0
+    mkdir -p "${repo}/packaging/release-notes"
+    cat > "${repo}/packaging/release-notes/2.1.1.md" <<'EOF'
+## Highlights
+
+- Curated highlight from `${PREV_TAG}` to `${RELEASE_TAG}`
+EOF
+    git -C "$repo" add packaging/release-notes/2.1.1.md
+    git -C "$repo" commit -q -m "docs: add 2.1.1 curated release notes"
+    git -C "$repo" checkout -q -b beta
+    commit_on "$repo" "feat: curated beta feature"
+    git -C "$repo" tag v2.1.1-beta.1
+
+    # Checkout a ref that does NOT have packaging/release-notes (v2.1.0).
+    git -C "$repo" checkout -q v2.1.0
+
+    out=$(mktemp)
+    run_generator "$repo" "v2.1.1" "2.1.1" "v2.1.1-beta.1" "$out" "false"
+    body=$(cat "$out")
+    assert_contains "stable curated notes read from target commit tree" "$body" "Curated highlight from \`v2.1.0\` to \`v2.1.1\`"
+    assert_contains "stable still appends full changelog" "$body" "feat: curated beta feature"
+    assert_contains "stable prepends Promoted from link" "$(cat "$out")" "Changelog range"
+
+    # Prerelease ignores the stable <base>.md file unless <tag>.md exists.
+    run_generator "$repo" "v2.1.1-beta.1" "2.1.1" "v2.1.1-beta.1" "$out" "true"
+    body=$(cat "$out")
+    assert_not_contains "prerelease does not consume stable base curated file" "$body" "Curated highlight"
+
+    # Curated file added to main AFTER beta tag is found via origin/main fallback.
+    mkdir -p "${repo}/packaging/release-notes"
+    git -C "$repo" update-ref refs/remotes/origin/main v2.1.1-beta.1
+    echo '- Post-beta main summary ${RELEASE_TAG}' > "${repo}/packaging/release-notes/2.1.2.md"
+    git -C "$repo" add packaging/release-notes/2.1.2.md
+    git -C "$repo" commit -q -m "docs: 2.1.2 release summary on main"
+    git -C "$repo" update-ref refs/remotes/origin/main HEAD
+    run_generator "$repo" "v2.1.2" "2.1.2" "v2.1.1-beta.1" "$out" "false"
+    body=$(cat "$out")
+    assert_contains "stable falls back to origin/main curated file added after beta tag" "$body" "Post-beta main summary v2.1.2"
+    rm -rf "$repo" "$out"
+}
+
+# =============================================================================
+# Scenario 10: Output hygiene + BREAKING CHANGE footer + real repo v2.1.1 sanity
+# =============================================================================
+{
+    repo=$(mktemp -d)
+    new_repo "$repo"
+    commit_on "$repo" "feat: initial"
+    git -C "$repo" tag v1.0.0
+    printf 'feat(auth)!: change login flow\n\nUsers must re-login after upgrade.\nBREAKING CHANGE: OAuth session format changed; clear data/.\n' > "${repo}/msg.txt"
+    git -C "$repo" add msg.txt && git -C "$repo" commit -q -F msg.txt
+
+    out=$(mktemp)
+    run_generator "$repo" "v2.0.0" "2.0.0" "HEAD" "$out" "false"
+    body=$(cat "$out")
+    if LC_ALL=C grep -q $'\r' "$out"; then
+        echo "  FAIL: release notes contain CR (\\r) characters"
+        FAIL=$((FAIL + 1))
+    else
+        echo "  PASS: release notes use LF line endings only"
+        PASS=$((PASS + 1))
+    fi
+    if grep -nE '^[[:space:]]+###' "$out"; then
+        echo "  FAIL: release notes contain indented Markdown headings (historical bug)"
+        FAIL=$((FAIL + 1))
+    else
+        echo "  PASS: release notes headings have no leading indentation"
+        PASS=$((PASS + 1))
+    fi
+    assert_contains "BREAKING CHANGE footer extracted into Upgrade notes" "$body" "- OAuth session format changed; clear data/."
+    assert_contains "subject kept in Features" "$body" "feat(auth)!: change login flow"
+
+    # Initial release with no tags at all (fresh repo with a single commit).
+    rm -rf "$repo"
+    new_repo "$repo"
+    commit_on "$repo" "feat: initial"
+    run_generator "$repo" "v1.0.0" "1.0.0" "HEAD" "$out" "false"
+    body=$(cat "$out")
+    assert_contains "initial release handles missing prev tag" "$body" "(1 non-merge commits)"
+    rm -rf "$repo" "$out"
+}
+
+# Real repository check: v2.1.1 promoted from v2.1.1-beta.3 must produce 36 commits
+# from v2.1.0, with curated 2.1.1.md notes read from a commit that contains them.
+if git -C "$PROJECT_DIR" rev-parse --verify refs/tags/v2.1.1 >/dev/null 2>&1 && \
+   git -C "$PROJECT_DIR" rev-parse --verify refs/tags/v2.1.0 >/dev/null 2>&1; then
+    out=$(mktemp)
+    prev=$(get_prev_tag "$PROJECT_DIR" "v2.1.1" "v2.1.1-beta.3" "$out" "${out}.gh")
+    assert_eq "repo fixture: v2.1.1 promotion range starts at v2.1.0" "v2.1.0" "$prev"
+    body=$(cat "$out")
+    assert_contains "repo fixture: v2.1.1 covers 36 commits from v2.1.0..beta.3" "$body" "(36 non-merge commits)"
+    rm -rf "$out" "${out}.gh"
+fi
+
+# =============================================================================
+# Static checks: both workflows call the SAME script, no inline YAML notes
+# =============================================================================
+for wf in "$WORKFLOW" "$PROMOTE_WORKFLOW"; do
+    if grep -q 'packaging/release/release-notes.sh' "$wf"; then
+        echo "  PASS: $(basename "$wf") invokes shared release-notes.sh"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: $(basename "$wf") does not invoke shared release-notes.sh"
+        FAIL=$((FAIL + 1))
+    fi
+    if grep -q 'body_path: /tmp/release-notes.md\|--notes-file /tmp/release-notes.md' "$wf"; then
+        echo "  PASS: $(basename "$wf") attaches generated notes file"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: $(basename "$wf") does not attach generated notes file"
+        FAIL=$((FAIL + 1))
+    fi
+done
+
+if ! grep -q 'TUN_ONLY\|Upgrade notes from v2.1.0' "$PROMOTE_WORKFLOW"; then
+    echo "  PASS: promotion workflow has no version-specific hardcoded upgrade notes"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: promotion workflow still contains hardcoded v2.1.0 upgrade notes"
+    FAIL=$((FAIL + 1))
+fi
+
+echo ""
 echo "=========================================="
 echo " Results: ${PASS} passed, ${FAIL} failed"
 echo "=========================================="

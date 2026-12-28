@@ -396,6 +396,13 @@ docker compose exec adguard-vpn-cli adguardvpn-cli list-locations
 
 [`v2.1.1`](https://github.com/supersunho/docker-adguardvpn-cli/releases/tag/v2.1.1) was promoted from `v2.1.1-beta.3` and includes AdGuard VPN CLI `v1.8.3`. Docker Hub and GHCR publish images for `linux/amd64`, `linux/arm64`, and `linux/arm/v7`. The release notes include the full changelog, upgrade instructions, and platform digests.
 
+### Release process (CI/CD)
+
+1. **Build and verify pre-releases on `beta`.** Run **AdGuard VPN CLI Builder** (`docker-multiarch.yml`) from `beta` with a prerelease `build_version` (for example `2.1.2-beta.1`). Pre-release publishing is inferred from the `-` suffix automatically (`prerelease` input is optional), `latest` image tags are suppressed, and notes are generated from the previous prerelease on the same version line (or the previous stable for `beta.1`).
+2. **Optional curated summary and upgrade notes.** Commit `packaging/release-notes/<MAJOR.MINOR.PATCH>.md` (for example `2.1.2.md`) on `beta` for highlights and migration notes; `${RELEASE_TAG}` and `${PREV_TAG}` inside it are substituted. Without this file, release notes still generate automatically from Conventional Commits and `BREAKING CHANGE:` footers. Exact prerelease summaries can be added as `packaging/release-notes/v<version>.md`.
+3. **Merge `beta` into `main` before promoting.** Stable promotion verifies that `origin/main` already contains the pre-release commit so GitHub's default-branch README and release links never lag behind. Never run promotion from a temporary branch — dispatch **Promote Release to Stable** (`promote-release.yml`) from `main` or `beta`.
+4. **Run Promote Release to Stable.** Provide `existing_tag` (e.g. `v2.1.2-beta.3`) and `promote_to` (e.g. `v2.1.2`). CI verifies the pre-release and its three digest assets, generates cumulative notes from the previous stable release (including all beta changes) through the shared `packaging/release/release-notes.sh`, retags the verified pre-release image digest (no rebuild) to `2.1.2` and `latest` on Docker Hub and GHCR, and publishes the GitHub Release from a verified draft with its digest assets attached.
+
 ## Troubleshooting
 
 Start with `docker compose logs adguard-vpn-cli`.

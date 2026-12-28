@@ -26,7 +26,7 @@ on:
                 type: string
 
             prerelease:
-                description: "Mark the GitHub Release as a pre-release and suppress stable/latest tags"
+                description: "Optional: force pre-release on/off (defaults to true when build_version has a -beta/-rc suffix)"
                 required: false
                 default: false
                 type: boolean
@@ -121,6 +121,12 @@ jobs:
                   fi
 
                   PRERELEASE_INPUT="${PRERELEASE_INPUT,,}"
+                  # Infer prerelease from a semver suffix unless explicitly true.
+                  # Otherwise build_version=2.1.2-beta.1 with default prerelease=false
+                  # fails validation instead of doing the obvious thing.
+                  if [ "$PRERELEASE_INPUT" != "true" ] && [[ "$BUILD_VERSION_INPUT" == *-* ]]; then
+                      PRERELEASE_INPUT=true
+                  fi
                   case "$PRERELEASE_INPUT" in
                       true|false) ;;
                       *)
@@ -713,162 +719,32 @@ jobs:
                     cp "$digest_file" "/tmp/digests/digest-${arch}.txt"
                   done
 
-            - name: 🕐 Set current date
-              run: echo "BUILD_DATE=$(date '+%Y-%m-%d %H:%M:%S UTC')" >> "$GITHUB_ENV"
-
             - name: 📝 Generate release notes
               id: release-notes
+              env:
+                  RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+                  SOURCE_VERSION: ${{ needs.prepare.outputs.source_version }}
+                  PRERELEASE_FLAG: ${{ needs.prepare.outputs.prerelease }}
+                  TARGET_COMMIT: ${{ github.sha }}
               run: |
-                  CURRENT_TAG="${{ needs.prepare.outputs.release_tag }}"
-                  BUILD_VERSION_BASE="${{ needs.prepare.outputs.build_version_base }}"
-                  PRERELEASE_FLAG="${{ needs.prepare.outputs.prerelease }}"
-
-                  # ---------------------------------------------------------------------------
-                  # Resolve PREV_TAG by semantic version, independently of commit ancestry.
-                  # Branch history may have been rewritten even when two release lines contain
-                  # patch-equivalent commits, so ancestry is not a reliable release boundary.
-                  #   Tier 1 (prerelease only): latest lower tag with the same version base.
-                  #     - 2.1.0-beta.2 -> 2.1.0-beta.1
-                  #     - 2.1.0-rc.1   -> 2.1.0-beta.3
-                  #     Skipped for stable releases so a 2.1.0 stable build does NOT diff
-                  #     against 2.1.0-beta.3 only — it falls through to Tier 2 and picks up
-                  #     the previous stable (2.0.0), giving the full beta cycle in notes.
-                  #   Tier 2 (always): latest stable tag with a strictly lower, different
-                  #     version base. Picks the previous stable for the first
-                  #     prerelease of a line (2.1.0-beta.1 -> 2.0.0) and the previous stable
-                  #     for a stable release (2.1.0 -> 2.0.0).
-                  #   Tier 3: no previous semantic release tag -> initial commit.
-                  # ---------------------------------------------------------------------------
-                  mapfile -t ALL_TAGS < <(git tag --sort=-v:refname)
-
-                  PREV_TAG=""
-
-                  # Tier 1: same MAJOR.MINOR.PATCH base and lower semantic version.
-                  # Only active for prerelease builds; stable builds skip this tier so their
-                  # changelog covers the entire prerelease cycle against the last stable.
-                  if [ "$PRERELEASE_FLAG" = "true" ]; then
-                    for tag in "${ALL_TAGS[@]}"; do
-                      [ "$tag" = "$CURRENT_TAG" ] && continue
-                      tag_clean="${tag#v}"
-                      tag_base="${tag_clean%%-*}"
-                      [ "$tag_base" = "$BUILD_VERSION_BASE" ] || continue
-                      [ "$tag_clean" != "$tag_base" ] || continue
-                      lowest=$(printf '%s\n%s\n' "$tag" "$CURRENT_TAG" | sort -V | head -n1)
-                      [ "$lowest" = "$tag" ] || continue
-                      PREV_TAG="$tag"
-                      break
-                    done
-                  fi
-
-                  # Tier 2: latest lower stable tag with a different version base.
-                  # Same-base prereleases are owned by Tier 1 and are deliberately skipped
-                  # for stable releases so 2.1.0 spans the full cycle from v2.0.0.
-                  if [ -z "$PREV_TAG" ]; then
-                    for tag in "${ALL_TAGS[@]}"; do
-                      [ "$tag" = "$CURRENT_TAG" ] && continue
-                      tag_clean="${tag#v}"
-                      tag_base="${tag_clean%%-*}"
-                      [ "$tag_base" != "$BUILD_VERSION_BASE" ] || continue
-                      [ "$tag_clean" = "$tag_base" ] || continue
-                      lowest=$(printf '%s\n%s\n' "$tag" "$CURRENT_TAG" | sort -V | head -n1)
-                      [ "$lowest" = "$tag" ] || continue
-                      PREV_TAG="$tag"
-                      break
-                    done
-                  fi
-
-                  if [ -z "$PREV_TAG" ]; then
-                    echo "🔍 No previous tag found, using initial commit"
-                    PREV_TAG=$(git rev-list --max-parents=0 HEAD)
+                  set -euo pipefail
+                  # Always use the release-notes generator from main so builds from
+                  # older branches/tags use the same range policy and curated notes.
+                  mkdir -p /tmp/release-tooling
+                  if git fetch --quiet --no-tags origin "+refs/heads/main:refs/remotes/origin/main"; then
+                      git archive refs/remotes/origin/main packaging/release | tar -x -C /tmp/release-tooling
                   else
-                    echo "🔍 Previous tag found: $PREV_TAG (current: $CURRENT_TAG, base: $BUILD_VERSION_BASE, prerelease=$PRERELEASE_FLAG)"
+                      git archive "$TARGET_COMMIT" packaging/release | tar -x -C /tmp/release-tooling
                   fi
-
-                  FEATURES=""
-                  BUG_FIXES=""
-                  CHORES=""
-                  DOCS=""
-                  REFACTOR=""
-                  TESTS=""
-                  OTHERS=""
-
-                  while IFS= read -r line; do
-                    if [ -n "$line" ]; then
-                      COMMIT_HASH=$(echo "$line" | cut -d'|' -f1)
-                      COMMIT_SUBJECT=$(echo "$line" | cut -d'|' -f2-)
-
-                      if [[ $COMMIT_SUBJECT =~ ^(feat|feature|enhance|add)(\(.+\))?:[[:space:]]* ]]; then
-                        FEATURES="${FEATURES}- ${COMMIT_SUBJECT} (${COMMIT_HASH})"$'\n'
-                      elif [[ $COMMIT_SUBJECT =~ ^(fix|bug|patch)(\(.+\))?:[[:space:]]* ]]; then
-                        BUG_FIXES="${BUG_FIXES}- ${COMMIT_SUBJECT} (${COMMIT_HASH})"$'\n'
-                      elif [[ $COMMIT_SUBJECT =~ ^(docs|doc)(\(.+\))?:[[:space:]]* ]]; then
-                        DOCS="${DOCS}- ${COMMIT_SUBJECT} (${COMMIT_HASH})"$'\n'
-                      elif [[ $COMMIT_SUBJECT =~ ^(chore|build|ci|perf|style|test|refactor)(\(.+\))?:[[:space:]]* ]]; then
-                        if [[ $COMMIT_SUBJECT =~ ^refactor ]]; then
-                          REFACTOR="${REFACTOR}- ${COMMIT_SUBJECT} (${COMMIT_HASH})"$'\n'
-                        elif [[ $COMMIT_SUBJECT =~ ^test ]]; then
-                          TESTS="${TESTS}- ${COMMIT_SUBJECT} (${COMMIT_HASH})"$'\n'
-                        else
-                          CHORES="${CHORES}- ${COMMIT_SUBJECT} (${COMMIT_HASH})"$'\n'
-                        fi
-                      else
-                        OTHERS="${OTHERS}- ${COMMIT_SUBJECT} (${COMMIT_HASH})"$'\n'
-                      fi
-                    fi
-                  # Three-dot + --right-only lists changes introduced on the release side.
-                  # --cherry-pick removes patch-equivalent commits whose SHA changed after a
-                  # rebase/history rewrite, and --no-merges keeps PR merge noise out of notes.
-                  done < <(git log --right-only --cherry-pick --no-merges \
-                    --pretty=format:"%h|%s" "${PREV_TAG}...HEAD" | sort -k2)
-
-                  RELEASE_NOTES="# 🚀 AdGuard VPN CLI Release ${{ needs.prepare.outputs.build_version }}"
-                  RELEASE_NOTES="${RELEASE_NOTES}
-
-                  **Build Date**: ${{ env.BUILD_DATE }}
-                  **AdGuard VPN CLI Source Version**: ${{ needs.prepare.outputs.source_version }}
-                  **Build/Release Version**: ${{ needs.prepare.outputs.build_version_tag }}
-                  **Pre-release**: ${{ needs.prepare.outputs.prerelease }}
-
-                  ## 📋 Changelog
-                  "
-
-                  [ -n "$FEATURES" ] && RELEASE_NOTES="${RELEASE_NOTES}
-                  ### ✨ Features
-                  ${FEATURES}
-                  "
-                  [ -n "$BUG_FIXES" ] && RELEASE_NOTES="${RELEASE_NOTES}
-                  ### 🐛 Bug Fixes
-                  ${BUG_FIXES}
-                  "
-                  [ -n "$REFACTOR" ] && RELEASE_NOTES="${RELEASE_NOTES}
-                  ### 🔧 Refactoring
-                  ${REFACTOR}
-                  "
-                  [ -n "$TESTS" ] && RELEASE_NOTES="${RELEASE_NOTES}
-                  ### 🧪 Tests
-                  ${TESTS}
-                  "
-                  [ -n "$DOCS" ] && RELEASE_NOTES="${RELEASE_NOTES}
-                  ### 📚 Documentation
-                  ${DOCS}
-                  "
-                  [ -n "$CHORES" ] && RELEASE_NOTES="${RELEASE_NOTES}
-                  ### 📦 Chores
-                  ${CHORES}
-                  "
-                  [ -n "$OTHERS" ] && RELEASE_NOTES="${RELEASE_NOTES}
-                  ### 🔩 Other Changes
-                  ${OTHERS}
-                  "
-
-                  echo -e "$RELEASE_NOTES" > release-notes.txt
-                  {
-                    echo 'body<<EOF'
-                    echo -e "$RELEASE_NOTES"
-                    echo 'EOF'
-                  } >> "$GITHUB_OUTPUT"
-
-                  echo "✅ Release notes generated"
+                  # Shared generator with promote-release.yml so stable promotions and
+                  # direct builds produce identical changelog ranges and formatting.
+                  RELEASE_TAG="$RELEASE_TAG" \
+                  SOURCE_VERSION="$SOURCE_VERSION" \
+                  PRERELEASE="$PRERELEASE_FLAG" \
+                  TARGET_COMMIT="$TARGET_COMMIT" \
+                  OUTPUT_FILE=/tmp/release-notes.md \
+                  GITHUB_OUTPUT="$GITHUB_OUTPUT" \
+                    bash /tmp/release-tooling/packaging/release/release-notes.sh
 
             - name: 🏷️ Create GitHub Release draft
               id: github-release
@@ -877,8 +753,9 @@ jobs:
                   tag_name: ${{ needs.prepare.outputs.release_tag }}
                   target_commitish: ${{ github.sha }}
                   name: "AdGuard VPN CLI Release ${{ needs.prepare.outputs.release_tag }}"
-                  body: ${{ steps.release-notes.outputs.body }}
+                  body_path: /tmp/release-notes.md
                   files: /tmp/digests/digest-*.txt
+                  fail_on_unmatched_files: true
                   # Keep the release draft while assets are uploaded. This lets reruns
                   # reuse an existing draft for the same tag without creating a second
                   # release that fails when GitHub creates the tag during finalization.
@@ -893,14 +770,16 @@ jobs:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   RELEASE_ID: ${{ steps.github-release.outputs.id }}
                   PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+                  RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
               run: |
                   set -euo pipefail
                   # canonicalization may select a pre-existing draft. Refresh its metadata
                   # so the selected release points at this build and has the generated notes.
                   gh api --method PATCH \
                     "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+                    -F tag_name="$RELEASE_TAG" \
                     -F target_commitish="$GITHUB_SHA" \
-                    -F body=@release-notes.txt \
+                    -F body=@/tmp/release-notes.md \
                     -F prerelease="$PRERELEASE" >/dev/null
                   echo "✅ Synced release ID ${RELEASE_ID}"
 

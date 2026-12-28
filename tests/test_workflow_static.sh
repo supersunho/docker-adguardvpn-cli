@@ -99,6 +99,7 @@ test_prerelease_metadata_is_propagated() {
     local workflow="${PROJECT_DIR}/.github/workflows/docker-multiarch.yml"
 
     if grep -q 'type: boolean' "$workflow" && \
+       grep -q 'if \[ "\$PRERELEASE_INPUT" != "true" \] && \[\[ "\$BUILD_VERSION_INPUT" == \*-\* \]\]' "$workflow" && \
        grep -q 'PRERELEASE_INPUT' "$workflow" && \
        grep -q 'build_version_tag:.*steps.get-version.outputs.build_version_tag' "$workflow" && \
        grep -q 'release_tag:.*steps.get-version.outputs.release_tag' "$workflow" && \
@@ -181,7 +182,7 @@ test_release_publishes_after_upload() {
        echo "$release_block" | grep -q 'draft: true' && \
        echo "$release_block" | grep -q 'Publish GitHub Release' && \
        echo "$release_block" | grep -q 'RELEASE_ID:.*steps.github-release.outputs.id' && \
-       echo "$release_block" | grep -q 'body=@release-notes.txt' && \
+       echo "$release_block" | grep -q 'body=@/tmp/release-notes.md' && \
        echo "$release_block" | grep -q "releases/\${RELEASE_ID}" && \
        echo "$release_block" | grep -q -- '-F draft=false'; then
         echo "  PASS: Release is published only after asset upload using its release ID"
@@ -209,9 +210,12 @@ test_promotion_workflow_uses_safe_inputs() {
     if printf '%s\n' "$run_block" | grep -qF "\${{ inputs."; then
         echo "  FAIL: Promotion workflow directly interpolates inputs in run blocks"
         FAIL=$((FAIL + 1))
-    elif grep -qF "ref: \${{ inputs.existing_tag }}" "$workflow" && \
+    elif grep -qF 'refs/tags/${EXISTING_TAG}' "$workflow" && \
          grep -q 'TARGET_COMMIT' "$workflow" && \
          grep -q 'is not a GitHub pre-release' "$workflow" && \
+         grep -q 'promotion-guard.sh verify-main-contains' "$workflow" && \
+         grep -q '^                ref: main$' "$workflow" && \
+         ! grep -qF 'ref: ${{ inputs.existing_tag }}' "$workflow" && \
          grep -q "git tag -f latest \"\\\$TARGET_COMMIT\"" "$workflow"; then
         echo "  PASS: Promotion workflow validates the existing release commit safely"
         PASS=$((PASS + 1))
@@ -294,7 +298,10 @@ test_promotion_promotes_container_images() {
     elif [ "$digest_step" -ge "$stable_step" ] || [ "$stable_step" -ge "$latest_step" ]; then
         echo "  FAIL: Stable promotion must validate release assets and push the stable Git tag before moving latest"
         FAIL=$((FAIL + 1))
-    elif ! grep -q 'files: /tmp/release-digests/digest-\*\.txt' "$workflow" || \
+    elif ! grep -q 'digest-amd64.txt' "$workflow" || \
+         ! grep -q 'digest-arm64.txt' "$workflow" || \
+         ! grep -q 'digest-armv7.txt' "$workflow" || \
+         ! grep -q 'gh release upload' "$workflow" || \
          ! grep -q 'gh release download' "$workflow"; then
         echo "  FAIL: Stable promotion does not carry digest assets forward"
         FAIL=$((FAIL + 1))

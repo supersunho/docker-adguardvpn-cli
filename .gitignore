@@ -168,3 +168,4 @@ docker-compose.override.yml
 *.md
 .*.md
 !.README.md
+!packaging/release-notes/*.md

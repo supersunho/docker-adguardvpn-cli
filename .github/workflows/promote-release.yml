@@ -55,50 +55,73 @@ jobs:
             - name: 📦 Checkout
               uses: actions/checkout@v4
               with:
-                ref: ${{ inputs.existing_tag }}
+                ref: main
                 fetch-tags: true
                 fetch-depth: 0
 
-            - name: 🔍 Verify release and target commit
+            - name: 🔍 Verify release, main sync, and target commit
               env:
                   EXISTING_TAG: ${{ inputs.existing_tag }}
                   PROMOTE_TAG: ${{ inputs.promote_to }}
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  DISPATCH_REF: ${{ github.ref }}
               run: |
                 set -euo pipefail
+
+                git fetch --quiet --no-tags origin \
+                    "+refs/heads/main:refs/remotes/origin/main" \
+                    "+refs/tags/${EXISTING_TAG}:refs/tags/${EXISTING_TAG}"
 
                 if ! git rev-parse --verify "refs/tags/${EXISTING_TAG}^{commit}" >/dev/null 2>&1; then
                     echo "❌ Existing tag does not exist: ${EXISTING_TAG}" >&2
                     exit 1
                 fi
-                RELEASE_JSON=$(curl --fail --silent --show-error \
-                    -H "Authorization: Bearer ${GH_TOKEN}" \
-                    -H "Accept: application/vnd.github+json" \
-                    "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${EXISTING_TAG}")
+
+                RELEASE_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${EXISTING_TAG}")
                 if [ "$(jq -r '.prerelease' <<<"$RELEASE_JSON")" != "true" ]; then
                     echo "❌ ${EXISTING_TAG} is not a GitHub pre-release" >&2
                     exit 1
                 fi
+                if [ "$(jq -r '.draft' <<<"$RELEASE_JSON")" != "false" ]; then
+                    echo "❌ ${EXISTING_TAG} is still a draft release" >&2
+                    exit 1
+                fi
 
                 TARGET_COMMIT=$(git rev-parse "refs/tags/${EXISTING_TAG}^{commit}")
+
+                # Checkout is pinned to main, so guard and notes scripts always come
+                # from main while TARGET_COMMIT and curated notes come from the tag.
+                # Guard against promoting from an ad-hoc branch and against
+                # leaving main behind the release tag (stale README on GitHub).
+                bash packaging/release/promotion-guard.sh check-dispatch-ref \
+                    "$DISPATCH_REF" "$EXISTING_TAG" "$TARGET_COMMIT"
+                bash packaging/release/promotion-guard.sh verify-main-contains \
+                    "$TARGET_COMMIT" refs/remotes/origin/main
+
                 if STABLE_COMMIT=$(git rev-parse --verify "refs/tags/${PROMOTE_TAG}^{commit}" 2>/dev/null); then
                     if [ "$STABLE_COMMIT" != "$TARGET_COMMIT" ]; then
                         echo "❌ Stable tag points to a different commit: ${PROMOTE_TAG}" >&2
                         exit 1
                     fi
                 fi
-                STABLE_RELEASE_STATUS=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+                STABLE_RELEASE_STATUS=$(curl --silent --show-error --output /tmp/stable-release.json --write-out '%{http_code}' \
                     -H "Authorization: Bearer ${GH_TOKEN}" \
                     -H "Accept: application/vnd.github+json" \
                     "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${PROMOTE_TAG}")
                 case "$STABLE_RELEASE_STATUS" in
-                    200) echo "❌ Stable GitHub release already exists: ${PROMOTE_TAG}" >&2; exit 1 ;;
+                    200)
+                        if [ "$(jq -r '.draft' /tmp/stable-release.json)" != "true" ]; then
+                            echo "❌ Stable GitHub release already published: ${PROMOTE_TAG}" >&2
+                            exit 1
+                        fi
+                        echo "♻️ Found existing draft release for ${PROMOTE_TAG}; will refresh it"
+                        ;;
                     404) ;;
                     *) echo "❌ Stable release lookup failed (HTTP ${STABLE_RELEASE_STATUS})" >&2; exit 1 ;;
                 esac
 
                 printf 'TARGET_COMMIT=%s\n' "$TARGET_COMMIT" >> "$GITHUB_ENV"
-                echo "✅ Existing pre-release resolves to ${TARGET_COMMIT}"
+                echo "✅ Existing pre-release resolves to ${TARGET_COMMIT} (contained in origin/main)"
 
             - name: 🏷️ Prepare stable tag
               env:
@@ -124,12 +147,42 @@ jobs:
                     --pattern 'digest-*.txt' \
                     --dir /tmp/release-digests \
                     --clobber
-                shopt -s nullglob
-                assets=(/tmp/release-digests/digest-*.txt)
-                if [ "${#assets[@]}" -eq 0 ]; then
-                    echo "❌ Pre-release has no digest assets to carry forward" >&2
-                    exit 1
-                fi
+                for arch in amd64 arm64 armv7; do
+                    if [ ! -s "/tmp/release-digests/digest-${arch}.txt" ]; then
+                        echo "❌ Missing pre-release digest asset: digest-${arch}.txt" >&2
+                        exit 1
+                    fi
+                done
+
+                # Carry forward the upstream CLI version from the pre-release notes.
+                # Match only the explicit Source Version label — never the title line
+                # "# AdGuard VPN CLI <release-tag>" — and support backticked values.
+                PRE_RELEASE_BODY=$(gh release view "$EXISTING_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+                SOURCE_VERSION=$(printf '%s\n' "$PRE_RELEASE_BODY" \
+                    | grep -E 'AdGuard VPN CLI Source Version' \
+                    | head -n1 \
+                    | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*' \
+                    | head -n1 || true)
+                printf 'SOURCE_VERSION=%s\n' "$SOURCE_VERSION" >> "$GITHUB_ENV"
+                echo "✅ Verified 3 digest assets (upstream CLI version: ${SOURCE_VERSION:-unknown})"
+
+            - name: 📝 Generate release notes
+              env:
+                  EXISTING_TAG: ${{ inputs.existing_tag }}
+                  PROMOTE_TAG: ${{ inputs.promote_to }}
+                  SOURCE_VERSION: ${{ env.SOURCE_VERSION }}
+              run: |
+                set -euo pipefail
+                # Stable notes always span from the previous stable release to the
+                # promoted commit — never only from the last beta tag.
+                RELEASE_TAG="$PROMOTE_TAG" \
+                SOURCE_VERSION="$SOURCE_VERSION" \
+                PRERELEASE=false \
+                TARGET_COMMIT="$TARGET_COMMIT" \
+                PROMOTED_FROM="$EXISTING_TAG" \
+                OUTPUT_FILE=/tmp/release-notes.md \
+                  bash packaging/release/release-notes.sh
+                echo "✅ Generated cumulative release notes"
 
             - name: 🛠️ Set up registry tooling
               uses: docker/setup-buildx-action@v3
@@ -203,6 +256,45 @@ jobs:
                 set -euo pipefail
                 git push origin "refs/tags/${PROMOTE_TAG}"
 
+            - name: 📝 Create stable GitHub Release draft and upload assets
+              env:
+                  PROMOTE_TAG: ${{ inputs.promote_to }}
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                set -euo pipefail
+
+                # The stable tag is already pushed, so the draft attaches to that
+                # exact commit. Do not move `latest` until the draft and its assets
+                # are verified, and do not publish until `latest` is verified.
+                if gh release view "$PROMOTE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+                    gh release edit "$PROMOTE_TAG" --repo "$GITHUB_REPOSITORY" \
+                        --draft \
+                        --title "AdGuard VPN CLI Release ${PROMOTE_TAG}" \
+                        --notes-file /tmp/release-notes.md
+                else
+                    gh release create "$PROMOTE_TAG" --repo "$GITHUB_REPOSITORY" \
+                        --verify-tag \
+                        --draft \
+                        --title "AdGuard VPN CLI Release ${PROMOTE_TAG}" \
+                        --notes-file /tmp/release-notes.md
+                fi
+
+                gh release upload "$PROMOTE_TAG" \
+                    /tmp/release-digests/digest-amd64.txt \
+                    /tmp/release-digests/digest-arm64.txt \
+                    /tmp/release-digests/digest-armv7.txt \
+                    --repo "$GITHUB_REPOSITORY" \
+                    --clobber
+
+                for arch in amd64 arm64 armv7; do
+                    if ! gh release view "$PROMOTE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' \
+                        | grep -Fxq "digest-${arch}.txt"; then
+                        echo "❌ Digest asset missing on draft release: digest-${arch}.txt" >&2
+                        exit 1
+                    fi
+                done
+                echo "✅ Draft release has all digest assets and generated notes"
+
             - name: 🐳 Update container latest tags
               env:
                   PROMOTE_TAG: ${{ inputs.promote_to }}
@@ -235,27 +327,23 @@ jobs:
               run: |
                 set -euo pipefail
                 git tag -f latest "$TARGET_COMMIT"
-                git push origin -f latest
+                git push origin -f refs/tags/latest:refs/tags/latest
 
-            - name: 🚀 Create Stable GitHub Release
-              uses: softprops/action-gh-release@v2
-              with:
-                  tag_name: ${{ inputs.promote_to }}
-                  name: "AdGuard VPN CLI Release ${{ inputs.promote_to }}"
-                  files: /tmp/release-digests/digest-*.txt
-                  body: |
-                    **Promoted from:** ${{ inputs.existing_tag }}
-
-                    The stable and `latest` image tags on Docker Hub and GHCR point to the same multi-platform image digest as the pre-release.
-
-                    ### ⚠️ Upgrade notes from v2.1.0
-
-                    - `ADGUARD_TUN_ROUTING_MODE`: the AdGuard VPN CLI no longer accepts the legacy `TUN_ONLY` / `PROXY_ONLY` values. The gateway maps them to `AUTO` and logs a warning instead of refusing to start; set `AUTO`, `SCRIPT`, or `NONE` in `.env` and recreate the container to complete the migration (README, "TUN routing mode migration").
-                    - With the preventive firewall enabled, a workload that keeps `NET_RAW` is refused admission; drop `NET_RAW` (or `ALL`) from the workload before admitting it (README, "Preventive firewall").
-
-                    See the pre-release notes for the remaining changes in this version.
-                    https://github.com/${{ github.repository }}/releases/tag/${{ inputs.existing_tag }}
-                  prerelease: false
-                  make_latest: true
+            - name: 🚀 Publish GitHub Release
               env:
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  PROMOTE_TAG: ${{ inputs.promote_to }}
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                set -euo pipefail
+                gh release edit "$PROMOTE_TAG" --repo "$GITHUB_REPOSITORY" \
+                    --draft=false \
+                    --prerelease=false \
+                    --latest
+
+                gh release view "$PROMOTE_TAG" --repo "$GITHUB_REPOSITORY" \
+                    --json isDraft,isPrerelease,tagName \
+                    --jq 'select(.isDraft == false and .isPrerelease == false)' >/dev/null || {
+                    echo "❌ Release ${PROMOTE_TAG} was not published as a stable release" >&2
+                    exit 1
+                }
+                echo "✅ Published stable GitHub release ${PROMOTE_TAG}"
