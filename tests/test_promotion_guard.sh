@@ -194,9 +194,10 @@ if [ -n "$promo_notes_script" ] && [ -n "$build_notes_script" ]; then
     # Build a fake `origin` remote whose main contains packaging/release tooling.
     tool_tmp=$(mktemp -d)
     git clone -q "$PROJECT_DIR" "${tool_tmp}/work" 2>/dev/null
-    cp -R "${PROJECT_DIR}/packaging/release" "${tool_tmp}/work/packaging/"
+    mkdir -p "${tool_tmp}/work/packaging/release"
+    cp "${PROJECT_DIR}/packaging/release/"*.sh "${tool_tmp}/work/packaging/release/"
     git -C "${tool_tmp}/work" add packaging/release
-    git -C "${tool_tmp}/work" -c user.email=t@t -c user.name=t commit -q -m "tooling" --no-gpg-sign
+    git -C "${tool_tmp}/work" -c user.email=t@t -c user.name=t commit -q -m "tooling" --no-gpg-sign --allow-empty
     origin_bare="${tool_tmp}/origin.git"
     git clone -q --bare "${tool_tmp}/work" "$origin_bare" 2>/dev/null
     git -C "$sim_repo" remote add origin "$origin_bare"
@@ -248,4 +249,3 @@ fi
 echo ""
 echo "promotion-guard: ${PASS} passed, ${FAIL} failed"
 exit $(( FAIL > 0 ? 1 : 0 ))
-
