@@ -228,6 +228,37 @@ test_no_release_automation_change() {
     fi
 }
 
+test_promotion_creates_tag_without_runner_identity() {
+    local wf="${PROJECT_DIR}/.github/workflows/promote-release.yml"
+    local tag_script
+    tag_script=$(awk '
+        /^            - name:/ { prepare = /Prepare stable tag/; run = 0 }
+        prepare && run && /^                / { sub(/^                /, ""); print }
+        prepare && /^              run: \|$/ { run = 1 }
+    ' "$wf")
+
+    if [ -n "$tag_script" ] && (
+        repo=$(mktemp -d)
+        trap 'rm -rf "$repo"' EXIT
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+        unset GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+        git -C "$repo" init --quiet &&
+        git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.invalid \
+            commit --quiet --allow-empty -m 'Release fixture' &&
+        cd "$repo" &&
+        TARGET_COMMIT=$(git rev-parse HEAD) &&
+        export TARGET_COMMIT EXISTING_TAG=v2.1.1-beta.3 PROMOTE_TAG=v2.1.1 &&
+        bash -c "$tag_script" &&
+        test "$(git rev-parse "refs/tags/${PROMOTE_TAG}^{commit}")" = "$TARGET_COMMIT" &&
+        test "$(git for-each-ref --format='%(taggername)' "refs/tags/${PROMOTE_TAG}")" = 'github-actions[bot]' &&
+        bash -c "$tag_script"
+    ); then
+        _ok "promotion creates the annotated tag without runner identity and can retry"
+    else
+        _bad "promotion must create the annotated tag without runner identity and allow retry"
+    fi
+}
+
 # ---------------------------------------------------------------------------
 
 # test_summary is the EXIT trap.  A trap that only returns does not publish its
@@ -262,3 +293,4 @@ test_reconnect_defaults_off_for_rollout
 test_kernel_gate_is_documented
 test_fail_closed_exit_codes_present
 test_no_release_automation_change
+test_promotion_creates_tag_without_runner_identity

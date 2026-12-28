@@ -273,17 +273,26 @@ test_promotion_requires_matching_version_base() {
 
 test_promotion_promotes_container_images() {
     local workflow="${PROJECT_DIR}/.github/workflows/promote-release.yml"
-    local promotion_block
-    promotion_block=$(sed -n '/- name: 🐳 Promote multi-arch container images/,/- name: 📥 Download pre-release digest assets/p' "$workflow")
+    local promotion_block latest_block digest_step stable_step latest_step
+    promotion_block=$(sed -n '/- name: 🐳 Promote multi-arch container images/,/- name: 🏷️ Push stable tag/p' "$workflow")
+    latest_block=$(sed -n '/- name: 🐳 Update container latest tags/,/- name: 🔄 Update Git latest tag/p' "$workflow")
+    digest_step=$(grep -n 'name: 📥 Download pre-release digest assets' "$workflow" | cut -d: -f1)
+    stable_step=$(grep -n 'name: 🏷️ Push stable tag' "$workflow" | cut -d: -f1)
+    latest_step=$(grep -n 'name: 🐳 Update container latest tags' "$workflow" | cut -d: -f1)
 
     if ! grep -q 'packages: write' "$workflow" || \
        ! grep -q 'docker/setup-buildx-action@v3' "$workflow" || \
        [ "$(grep -c 'docker/login-action@v3' "$workflow")" -lt 2 ] || \
        ! grep -q 'docker buildx imagetools create' <<< "$promotion_block" || \
-       ! grep -q 'source_digest' <<< "$promotion_block" || \
-       ! grep -q 'latest_digest' <<< "$promotion_block" || \
+       ! grep -q 'DOCKERHUB_DIGEST' <<< "$promotion_block" || \
+       ! grep -q 'SOURCE_DIGEST' <<< "$promotion_block" || \
+       ! grep -q 'docker buildx imagetools create' <<< "$latest_block" || \
+       ! grep -q 'latest_digest' <<< "$latest_block" || \
        ! grep -q 'existing_target_digest' <<< "$promotion_block"; then
         echo "  FAIL: Stable promotion does not retag and verify container images"
+        FAIL=$((FAIL + 1))
+    elif [ "$digest_step" -ge "$stable_step" ] || [ "$stable_step" -ge "$latest_step" ]; then
+        echo "  FAIL: Stable promotion must validate release assets and push the stable Git tag before moving latest"
         FAIL=$((FAIL + 1))
     elif ! grep -q 'files: /tmp/release-digests/digest-\*\.txt' "$workflow" || \
          ! grep -q 'gh release download' "$workflow"; then

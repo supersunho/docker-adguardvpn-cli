@@ -13,6 +13,10 @@ on:
                 required: true
                 type: string
 
+concurrency:
+    group: promote-release
+    cancel-in-progress: false
+
 jobs:
     promote:
         runs-on: ubuntu-latest
@@ -67,11 +71,6 @@ jobs:
                     echo "❌ Existing tag does not exist: ${EXISTING_TAG}" >&2
                     exit 1
                 fi
-                if git rev-parse --verify "refs/tags/${PROMOTE_TAG}^{commit}" >/dev/null 2>&1; then
-                    echo "❌ Stable tag already exists: ${PROMOTE_TAG}" >&2
-                    exit 1
-                fi
-
                 RELEASE_JSON=$(curl --fail --silent --show-error \
                     -H "Authorization: Bearer ${GH_TOKEN}" \
                     -H "Accept: application/vnd.github+json" \
@@ -82,8 +81,55 @@ jobs:
                 fi
 
                 TARGET_COMMIT=$(git rev-parse "refs/tags/${EXISTING_TAG}^{commit}")
+                if STABLE_COMMIT=$(git rev-parse --verify "refs/tags/${PROMOTE_TAG}^{commit}" 2>/dev/null); then
+                    if [ "$STABLE_COMMIT" != "$TARGET_COMMIT" ]; then
+                        echo "❌ Stable tag points to a different commit: ${PROMOTE_TAG}" >&2
+                        exit 1
+                    fi
+                fi
+                STABLE_RELEASE_STATUS=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+                    -H "Authorization: Bearer ${GH_TOKEN}" \
+                    -H "Accept: application/vnd.github+json" \
+                    "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${PROMOTE_TAG}")
+                case "$STABLE_RELEASE_STATUS" in
+                    200) echo "❌ Stable GitHub release already exists: ${PROMOTE_TAG}" >&2; exit 1 ;;
+                    404) ;;
+                    *) echo "❌ Stable release lookup failed (HTTP ${STABLE_RELEASE_STATUS})" >&2; exit 1 ;;
+                esac
+
                 printf 'TARGET_COMMIT=%s\n' "$TARGET_COMMIT" >> "$GITHUB_ENV"
                 echo "✅ Existing pre-release resolves to ${TARGET_COMMIT}"
+
+            - name: 🏷️ Prepare stable tag
+              env:
+                  EXISTING_TAG: ${{ inputs.existing_tag }}
+                  PROMOTE_TAG: ${{ inputs.promote_to }}
+              run: |
+                set -euo pipefail
+                if ! git show-ref --verify --quiet "refs/tags/${PROMOTE_TAG}"; then
+                    git -c user.name='github-actions[bot]' \
+                        -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                        tag -a "$PROMOTE_TAG" "$TARGET_COMMIT" -m "Promote $EXISTING_TAG to stable $PROMOTE_TAG"
+                fi
+
+            - name: 📥 Download pre-release digest assets
+              env:
+                  EXISTING_TAG: ${{ inputs.existing_tag }}
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                set -euo pipefail
+                mkdir -p /tmp/release-digests
+                gh release download "$EXISTING_TAG" \
+                    --repo "$GITHUB_REPOSITORY" \
+                    --pattern 'digest-*.txt' \
+                    --dir /tmp/release-digests \
+                    --clobber
+                shopt -s nullglob
+                assets=(/tmp/release-digests/digest-*.txt)
+                if [ "${#assets[@]}" -eq 0 ]; then
+                    echo "❌ Pre-release has no digest assets to carry forward" >&2
+                    exit 1
+                fi
 
             - name: 🛠️ Set up registry tooling
               uses: docker/setup-buildx-action@v3
@@ -112,25 +158,27 @@ jobs:
 
                 SOURCE_VERSION="${EXISTING_TAG#v}"
                 TARGET_VERSION="${PROMOTE_TAG#v}"
-                for image in "$GHCR_IMAGE" "$DOCKERHUB_IMAGE"; do
-                    source_ref="${image}:${SOURCE_VERSION}"
-                    target_ref="${image}:${TARGET_VERSION}"
-                    latest_ref="${image}:latest"
+                SOURCE_DIGEST=$(docker buildx imagetools inspect "${GHCR_IMAGE}:${SOURCE_VERSION}" \
+                    --format '{{.Manifest.Digest}}')
+                DOCKERHUB_DIGEST=$(docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:${SOURCE_VERSION}" \
+                    --format '{{.Manifest.Digest}}')
+                if [ -z "$SOURCE_DIGEST" ] || [ "$SOURCE_DIGEST" != "$DOCKERHUB_DIGEST" ]; then
+                    echo "❌ Pre-release digests differ between registries or are empty" >&2
+                    echo "   GHCR=${SOURCE_DIGEST} Docker Hub=${DOCKERHUB_DIGEST}" >&2
+                    exit 1
+                fi
+                printf 'SOURCE_DIGEST=%s\n' "$SOURCE_DIGEST" >> "$GITHUB_ENV"
 
-                    echo "🔍 Resolving source manifest: ${source_ref}"
-                    source_digest=$(docker buildx imagetools inspect "$source_ref" \
-                        --format '{{.Manifest.Digest}}')
-                    [ -n "$source_digest" ] || {
-                        echo "❌ Source manifest has no digest: ${source_ref}" >&2
-                        exit 1
-                    }
+                for image in "$GHCR_IMAGE" "$DOCKERHUB_IMAGE"; do
+                    source_ref="${image}@${SOURCE_DIGEST}"
+                    target_ref="${image}:${TARGET_VERSION}"
 
                     existing_target_digest=$(docker buildx imagetools inspect "$target_ref" \
                         --format '{{.Manifest.Digest}}' 2>/dev/null || true)
                     if [ -n "$existing_target_digest" ]; then
-                        if [ "$existing_target_digest" != "$source_digest" ]; then
+                        if [ "$existing_target_digest" != "$SOURCE_DIGEST" ]; then
                             echo "❌ Stable image tag points to a different digest: ${target_ref}" >&2
-                            echo "   source=${source_digest} existing=${existing_target_digest}" >&2
+                            echo "   source=${SOURCE_DIGEST} existing=${existing_target_digest}" >&2
                             exit 1
                         fi
                         echo "♻️ Stable image tag already matches source digest: ${target_ref}"
@@ -138,54 +186,52 @@ jobs:
                         echo "🏷️ Retagging ${source_ref} → ${target_ref}"
                         docker buildx imagetools create --tag "$target_ref" "$source_ref"
                     fi
-                    echo "🏷️ Updating ${latest_ref} → ${target_ref}"
-                    docker buildx imagetools create --tag "$latest_ref" "$target_ref"
-
                     target_digest=$(docker buildx imagetools inspect "$target_ref" \
                         --format '{{.Manifest.Digest}}')
-                    latest_digest=$(docker buildx imagetools inspect "$latest_ref" \
-                        --format '{{.Manifest.Digest}}')
-                    if [ "$source_digest" != "$target_digest" ] || \
-                       [ "$target_digest" != "$latest_digest" ]; then
+                    if [ "$SOURCE_DIGEST" != "$target_digest" ]; then
                         echo "❌ Digest mismatch after promotion for ${image}" >&2
-                        echo "   source=${source_digest} target=${target_digest} latest=${latest_digest}" >&2
+                        echo "   source=${SOURCE_DIGEST} target=${target_digest}" >&2
                         exit 1
                     fi
-                    echo "✅ ${image} stable/latest tags match source digest ${source_digest}"
+                    echo "✅ ${target_ref} matches source digest ${SOURCE_DIGEST}"
                 done
 
-            - name: 📥 Download pre-release digest assets
+            - name: 🏷️ Push stable tag
               env:
-                  EXISTING_TAG: ${{ inputs.existing_tag }}
-                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-              run: |
-                set -euo pipefail
-                rm -rf /tmp/release-digests
-                mkdir -p /tmp/release-digests
-                gh release download "$EXISTING_TAG" \
-                    --repo "$GITHUB_REPOSITORY" \
-                    --pattern 'digest-*.txt' \
-                    --dir /tmp/release-digests \
-                    --clobber
-                shopt -s nullglob
-                assets=(/tmp/release-digests/digest-*.txt)
-                if [ "${#assets[@]}" -eq 0 ]; then
-                    echo "❌ Pre-release has no digest assets to carry forward" >&2
-                    exit 1
-                fi
-
-            - name: 🏷️ Create stable tag
-              env:
-                  EXISTING_TAG: ${{ inputs.existing_tag }}
                   PROMOTE_TAG: ${{ inputs.promote_to }}
               run: |
                 set -euo pipefail
-                git tag -a "$PROMOTE_TAG" "$TARGET_COMMIT" -m "Promote $EXISTING_TAG to stable $PROMOTE_TAG"
-                git push origin "$PROMOTE_TAG"
+                git push origin "refs/tags/${PROMOTE_TAG}"
 
-            - name: 🔄 Update latest tag
+            - name: 🐳 Update container latest tags
               env:
                   PROMOTE_TAG: ${{ inputs.promote_to }}
+                  GHCR_IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+                  DOCKERHUB_IMAGE: ${{ env.DOCKERHUB_REPO }}
+              run: |
+                set -euo pipefail
+                TARGET_VERSION="${PROMOTE_TAG#v}"
+                for image in "$GHCR_IMAGE" "$DOCKERHUB_IMAGE"; do
+                    target_ref="${image}:${TARGET_VERSION}"
+                    latest_ref="${image}:latest"
+                    target_digest=$(docker buildx imagetools inspect "$target_ref" \
+                        --format '{{.Manifest.Digest}}')
+                    if [ "$target_digest" != "$SOURCE_DIGEST" ]; then
+                        echo "❌ Stable digest changed for ${target_ref} before moving latest" >&2
+                        exit 1
+                    fi
+                    docker buildx imagetools create --tag "$latest_ref" "${image}@${SOURCE_DIGEST}"
+                    latest_digest=$(docker buildx imagetools inspect "$latest_ref" \
+                        --format '{{.Manifest.Digest}}')
+                    if [ "$target_digest" != "$latest_digest" ]; then
+                        echo "❌ Digest mismatch for ${latest_ref}" >&2
+                        echo "   target=${target_digest} latest=${latest_digest}" >&2
+                        exit 1
+                    fi
+                    echo "✅ ${latest_ref} matches stable digest ${target_digest}"
+                done
+
+            - name: 🔄 Update Git latest tag
               run: |
                 set -euo pipefail
                 git tag -f latest "$TARGET_COMMIT"
@@ -202,7 +248,7 @@ jobs:
 
                     The stable and `latest` image tags on Docker Hub and GHCR point to the same multi-platform image digest as the pre-release.
 
-                    ### ⚠️ Behavioral changes since the pre-release
+                    ### ⚠️ Upgrade notes from v2.1.0
 
                     - `ADGUARD_TUN_ROUTING_MODE`: the AdGuard VPN CLI no longer accepts the legacy `TUN_ONLY` / `PROXY_ONLY` values. The gateway maps them to `AUTO` and logs a warning instead of refusing to start; set `AUTO`, `SCRIPT`, or `NONE` in `.env` and recreate the container to complete the migration (README, "TUN routing mode migration").
                     - With the preventive firewall enabled, a workload that keeps `NET_RAW` is refused admission; drop `NET_RAW` (or `ALL`) from the workload before admitting it (README, "Preventive firewall").
