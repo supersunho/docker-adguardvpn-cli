@@ -188,6 +188,8 @@ Start the gateway with `docker compose -f docker-compose.yml -f compose.firewall
 2. Admit it from the host with `bash scripts/admit-workload.sh adguard-vpn-cli <workload>` after the gateway is ready. Verify VPN egress and DNS from the workload.
 3. Stop workloads before restarting the gateway and repeat admission after readiness. After a gateway recreate, recreate workloads with its new namespace reference.
 
+An admission attempt before VPN authentication completes returns exit code `70`.
+
 ### Workload admission and lifecycle
 
 <p align="center">
@@ -392,15 +394,7 @@ docker compose exec adguard-vpn-cli adguardvpn-cli list-locations
 
 ## UAT and platform status
 
-**Production release is on hold.** Release candidate `v2.1.1-beta.3` is prepared from the `beta` branch with AdGuard VPN CLI `v1.8.3`. Test a candidate image for your platform before upgrading.
-
-| Platform | Build | Runtime evidence |
-| --- | --- | --- |
-| `linux/arm64` | Pending | Awaiting `v2.1.1-beta.3` candidate verification. |
-| `linux/amd64` | Pending | Awaiting `v2.1.1-beta.3` candidate verification. |
-| `linux/arm/v7` | Pending | Awaiting `v2.1.1-beta.3` candidate verification. |
-
-Platform verification for `v2.1.1-beta.3` is pending. The previous pre-release `v2.1.1-beta.1` passed ARM64 and AMD64 smoke checks and ARMv7 live TUN IPv4 tests, including workload admission, HTTPS through `tun0`, DNS over UDP and TCP, and direct workload HTTPS blocking on `eth0`. Testing on physical ARMv7 hardware remains pending. Restart or recreate may require browser device authorization. Pre-auth admission returns `70`.
+[`v2.1.1`](https://github.com/supersunho/docker-adguardvpn-cli/releases/tag/v2.1.1) was promoted from `v2.1.1-beta.3` and includes AdGuard VPN CLI `v1.8.3`. Docker Hub and GHCR publish images for `linux/amd64`, `linux/arm64`, and `linux/arm/v7`. The release notes include the full changelog, upgrade instructions, and platform digests.
 
 ## Troubleshooting
 
