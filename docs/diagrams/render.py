@@ -157,16 +157,16 @@ def startup(t):
  return s
 
 def oauth(t):
- s=SVG(388,t,'OAuth retries','Within the total budget, approve latest device code. Failures after code issuance clear pending CLI configuration; failures before code issuance retry without cleanup. Exhaustion counts one failed run.')
- s.header('Bounded OAuth retries','900 s startup budget by default • individual attempts normally up to 180 s')
- s.card(20,80,330,66,'Device authorization','Use the latest link','key')
+ s=SVG(388,t,'OAuth retries','Within the total budget, approve the displayed device link. After an early CLI exit, a valid code is kept and the same link is shown again; otherwise a new link is requested. Exhausted retries fail startup. Only explicit denials count toward the authentication reset.')
+ s.header('Bounded OAuth retries','900 s startup budget by default • same link while its code is valid')
+ s.card(20,80,330,66,'Device authorization','Open the link shown in the logs','key')
  s.path([(350,113),(410,113)],'green');s.card(410,80,330,66,'Login succeeds','Reapply managed CLI settings','check','green')
  s.path([(185,146),(185,172)],'amber')
- s.card(20,172,330,65,'Attempt fails','Inspect device-code result','alert','amber')
- s.path([(350,204),(410,204)],'amber');s.card(410,172,330,65,'Retry within budget','Clear config only if code issued','refresh','amber')
- s.path([(185,237),(185,291)],'red');s.text(198,269,'If budget exhausted',15,500,'red')
+ s.card(20,172,330,65,'Attempt fails','Check whether the code is still valid','alert','amber')
+ s.path([(350,204),(410,204)],'amber');s.card(410,172,330,65,'Retry within budget','Keep a valid link or get a new one','refresh','amber')
+ s.path([(185,237),(185,291)],'red');s.text(198,269,'If retries are exhausted',15,500,'red')
  s.text(575,264,'Return to device authorization',15,500,'amber','middle')
- s.card(20,291,720,66,'Startup fails','Count one failed run; threshold reset preserves wrapper settings','stop','red')
+ s.card(20,291,720,66,'Startup fails','Only explicit denials count toward the authentication reset','stop','red')
  return s
 
 def firewall(t):

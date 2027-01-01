@@ -220,7 +220,7 @@ _record_explicit_auth_denial() {
     local denied="${1:-false}"
 
     if [ "$denied" != true ]; then
-        log_force WARN "Authentication did not complete (network/CLI/timeout); keeping the saved session and CLI configuration"
+        log_force WARN "Authentication did not complete (network/CLI/timeout); keeping the saved session"
         return 0
     fi
 
@@ -246,6 +246,14 @@ _oauth_login_banner() {
     log_force INFO ""
 }
 
+# True when CLI output contains a transient network/CLI failure marker.
+_login_output_reports_transient_error() {
+    local output="${1:-}"
+    [ -n "$output" ] || return 1
+    printf '%s\n' "$output" | grep -qiE \
+        'network|connection (failed|error|refused|reset|closed)|connect(ing)? (failed|error|timeout|timed out)|timeout|timed out|temporar|unreachable|no such host|i/o timeout|EOF|broken pipe|TLS|handshake|proxy|resolv|lookup'
+}
+
 # True only for an explicit authentication denial in the CLI output.
 #
 # A denial phrase alone is not enough: the CLI has no structured denial result,
@@ -259,8 +267,7 @@ _login_output_reports_auth_error() {
     [ -n "$output" ] || return 1
 
     # A transient failure anywhere in the output wins over a denial phrase.
-    if printf '%s\n' "$output" | grep -qiE \
-        'network|connection (failed|error|refused|reset|closed)|connect(ing)? (failed|error|timeout|timed out)|timeout|timed out|temporar|unreachable|no such host|i/o timeout|EOF|broken pipe|TLS|handshake|proxy|resolv|lookup'; then
+    if _login_output_reports_transient_error "$output"; then
         return 1
     fi
 
@@ -279,7 +286,7 @@ _AUTH_LOGIN_PTY_SUPPORTED=""
 _auth_login_pty_supported() {
     if [ -z "${_AUTH_LOGIN_PTY_SUPPORTED:-}" ]; then
         if command -v script >/dev/null 2>&1 && \
-           script -qec true /dev/null >/dev/null 2>&1; then
+           command timeout -s KILL "${1:-5}" script -qec true /dev/null </dev/null >/dev/null 2>&1; then
             _AUTH_LOGIN_PTY_SUPPORTED=true
         else
             _AUTH_LOGIN_PTY_SUPPORTED=false
@@ -288,175 +295,223 @@ _auth_login_pty_supported() {
     [ "$_AUTH_LOGIN_PTY_SUPPORTED" = true ]
 }
 
-# One device-code login attempt, bounded by the remaining overall budget.
+# One login attempt within the remaining total budget ($1).  $2 is the link of
+# a kept device code.  Returns 0 on success, 2 when a link was shown but not
+# approved, 3 without a link; OAUTH_ATTEMPT_* report details.  A timeout never
+# proves denial.
 #
-# Return-code contract (consumed by _oauth_login) — it describes whether the
-# device code has to be reissued, never whether the session must be reset:
-#   0 — login succeeded and the session was saved
-#   2 — a device code was issued, but approval did not complete; a new code
-#       is required (the cached CLI code must be dropped before retrying)
-#   3 — no device code was issued (transient CLI or network failure)
-#
-# OAUTH_ATTEMPT_AUTH_DENIED is true only when the CLI explicitly reported an
-# authentication denial (bad credentials, rejected/expired session).  A timeout
-# or a URL left in the log after a network failure is NOT proof of a denial:
-# those only drive the retry/reissue path, never the session-reset counter.
+# OAUTH_ATTEMPT_WINDOW limits an attempt only until it shows a link with a known
+# lifetime; it then waits for approval until the code expires or the budget ends.
 _oauth_login_attempt() {
-    local remaining="${1:-${ADGUARD_AUTH_TIMEOUT:-900}}"
-    local timeout="$remaining" elapsed=0 step=0
-    local url_printed=false timed_out=false
-    local temp_file
+    local budget="${1:-${ADGUARD_AUTH_TIMEOUT:-900}}" pending="${2:-}"
+    local start=$SECONDS timed_out="" running=true limit
+    local deadline=$((SECONDS + budget)) window_end=$((SECONDS + ${OAUTH_ATTEMPT_WINDOW:-180}))
+    local stop_signal=TERM grace_end login_pid tail_pid login_exit=0 login_output=""
+    local temp_file line device_url lifetime seen=""
+    local url_re='https://auth\.adguard\.io/device_code\?user_code=[A-Z0-9-]+'
     temp_file="$(mktemp /tmp/adguard-login-XXXXXX 2>/dev/null)" || temp_file="/tmp/adguard-login-$$"
 
-    OAUTH_ATTEMPT_AUTH_DENIED=false
+    OAUTH_ATTEMPT_AUTH_DENIED=false OAUTH_ATTEMPT_RAPID=false OAUTH_ATTEMPT_TRANSIENT=false
+    OAUTH_ATTEMPT_URL="" OAUTH_ATTEMPT_EXPIRES_AT=""
 
     if _auth_login_pty_supported; then
+        # script(1) exits 0 on TERM whatever the CLI did, so stop it with KILL
+        # to keep status 0 meaningful.  That closes the PTY: the CLI gets HUP.
+        # A CLI ignoring both TERM and HUP survives until the container exits.
+        stop_signal=KILL
         script -qec "adguardvpn-cli login" /dev/null > "$temp_file" 2>&1 &
     else
         adguardvpn-cli login > "$temp_file" 2>&1 &
     fi
-    local login_pid=$!
+    login_pid=$!
 
     tail -f "$temp_file" 2>/dev/null &
-    local tail_pid=$!
+    tail_pid=$!
 
-    # Initial grace so the CLI can print the device code.  It is charged to
-    # the attempt budget instead of being added on top of it, so the overall
-    # ADGUARD_AUTH_TIMEOUT is not extended by retries.
-    step=$((timeout < 3 ? timeout : 3))
-    sleep "$step" &
-    wait $! 2>/dev/null || true
-    elapsed=$step
-
-    while kill -0 "$login_pid" 2>/dev/null; do
-        if [ "$url_printed" = false ] && \
-           grep -qE 'https://auth\.adguard\.io/device_code' "$temp_file" 2>/dev/null; then
-            local device_url
-            device_url=$(grep -oE 'https://auth\.adguard\.io/device_code\?user_code=[A-Z0-9-]+' \
-                         "$temp_file" 2>/dev/null | head -1)
-
-            log_force INFO ""
-            log_force INFO "=============================================="
-            log_force INFO "  OPEN THIS LINK IN YOUR BROWSER:"
-            log_force INFO ""
-            log_force INFO "  ${device_url}"
-            log_force INFO ""
-            log_force INFO "  Authenticate in your browser, then wait here."
-            log_force INFO "  The container will detect the login"
-            log_force INFO "  automatically and continue."
-            log_force INFO "=============================================="
-            log_force INFO ""
-
-            url_printed=true
+    while :; do
+        # Link and lifetime come from the same line; the last link line wins.
+        line="$(LC_ALL=C sed $'s/\r//g; s|\x1b\\[[0-9:;<=>?]*[ -/]*[@-~]||g' "$temp_file" 2>/dev/null |
+            grep -aE "$url_re" | tail -n 1)" || line=""
+        if [[ "$line" =~ $url_re ]]; then
+            device_url="${BASH_REMATCH[0]}" lifetime=""
+            if [[ "$line" =~ .*available[[:space:]]+for[[:space:]]+([0-9]+)[[:space:]]+seconds? ]]; then
+                lifetime="${BASH_REMATCH[1]}"
+            fi
+            # A new link starts with an unknown expiry.  Only a new readable
+            # lifetime moves it: not a re-read line, nor one without a lifetime.
+            if [ "$device_url" != "$OAUTH_ATTEMPT_URL" ]; then
+                OAUTH_ATTEMPT_EXPIRES_AT="" seen=""
+            fi
+            if [[ "$lifetime" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$lifetime" -le 86400 ] &&
+               [ "$lifetime" != "$seen" ]; then
+                seen="$lifetime" OAUTH_ATTEMPT_EXPIRES_AT=$((SECONDS + lifetime))
+            fi
+            if [ "$device_url" != "$OAUTH_ATTEMPT_URL" ]; then
+                OAUTH_ATTEMPT_URL="$device_url"
+                log_force INFO ""
+                log_force INFO "=============================================="
+                log_force INFO "  OPEN THIS LINK IN YOUR BROWSER:"
+                log_force INFO ""
+                log_force INFO "  ${device_url}"
+                log_force INFO ""
+                if [ "$device_url" = "$pending" ] && [ "$((${OAUTH_ATTEMPT_EXPIRES_AT:-0} - SECONDS))" -gt 30 ]; then
+                    log_force INFO "  The same link is still valid."
+                    log_force INFO ""
+                fi
+                log_force INFO "  Authenticate in your browser, then wait here."
+                log_force INFO "  The container will detect the login"
+                log_force INFO "  automatically and continue."
+                log_force INFO "=============================================="
+                log_force INFO ""
+            fi
         fi
+        [ "$running" = true ] || break
 
-        step=$((timeout - elapsed))
-        if [ "$step" -le 0 ]; then
-            # Only an attempt that is still running when the budget is spent
-            # is a timeout.  A CLI that succeeded during the final wait must be
-            # reported through its own exit status, not discarded as timed out.
-            timed_out=true
-            log_force WARN "Login timed out after ${timeout}s"
-            kill "$login_pid" 2>/dev/null || true
-            break
+        limit=${OAUTH_ATTEMPT_EXPIRES_AT:-$window_end}
+        [ "$limit" -lt "$deadline" ] || limit=$deadline
+        if ! kill -0 "$login_pid" 2>/dev/null; then
+            running=false # read the complete output once more
+        elif [ "$SECONDS" -lt "$limit" ]; then
+            sleep 1 &
+            wait $! 2>/dev/null || true
+        else
+            timed_out=$((SECONDS - start)) running=false
+            # Only this unreaped child is signalled: TERM (KILL for script),
+            # a 2s grace, then KILL.  A CLI still handling script's HUP can
+            # outlive this and, if another attempt follows (no usable link, or
+            # code expiry), write stale state into the CLI configuration.
+            kill "-$stop_signal" "$login_pid" 2>/dev/null || true
+            grace_end=$((SECONDS + 2))
+            while kill -0 "$login_pid" 2>/dev/null && [ "$SECONDS" -lt "$grace_end" ]; do
+                sleep 1 &
+                wait $! 2>/dev/null || true
+            done
+            kill -KILL "$login_pid" 2>/dev/null || true
         fi
-        # Never sleep past the remaining budget (the old fixed 5s sleep could
-        # overshoot by up to 4s and misreport a late success as a timeout).
-        if [ "$step" -gt 5 ]; then
-            step=5
-        fi
-        sleep "$step" &
-        wait $! 2>/dev/null || true
-        elapsed=$((elapsed + step))
     done
 
     kill "$tail_pid" 2>/dev/null || true
     wait "$tail_pid" 2>/dev/null || true
 
-    local login_exit=0
-    wait "$login_pid" 2>/dev/null && login_exit=$? || login_exit=$?
-
-    local login_output=""
+    wait "$login_pid" 2>/dev/null || login_exit=$?
     login_output="$(cat "$temp_file" 2>/dev/null || true)"
     rm -f "$temp_file" 2>/dev/null || true
 
-    if [ "$timed_out" = true ]; then
-        # A timeout is a reissue reason, never proof of a denial: the CLI may
-        # still be polling, the browser may still be approving, or the network
-        # may be down.  The device code decides only whether a new link is
-        # needed; the session-reset counter stays untouched.
-        if [[ "$login_output" == *https://auth.adguard.io/device_code\?user_code=* ]]; then
-            log_force WARN "Device code expired after ${timeout}s; a new link is required."
-            return 2
-        fi
-        return 3
+    # The exit status decides first: a login that completed at the deadline or
+    # during cleanup is a success, not a timeout.
+    if [ "$login_exit" -eq 0 ]; then
+        log_force INFO "Authentication completed successfully"
+        _clear_auth_failures
+        return 0
     fi
 
-    if [ "$login_exit" -ne 0 ]; then
+    if [ -n "$timed_out" ]; then
+        log_force WARN "Login timed out after ${timed_out}s"
+    else
+        if [ "$((SECONDS - start))" -lt 10 ]; then OAUTH_ATTEMPT_RAPID=true; fi
         log_force WARN "adguardvpn-cli login failed (exit code: ${login_exit})"
         if _login_output_reports_auth_error "$login_output"; then
             log_force WARN "adguardvpn-cli reported an explicit authentication error"
             OAUTH_ATTEMPT_AUTH_DENIED=true
         fi
-        if [[ "$login_output" == *https://auth.adguard.io/device_code\?user_code=* ]]; then
-            log_force WARN "Browser approval did not complete for the current device code."
-            return 2
+        if _login_output_reports_transient_error "$login_output"; then
+            OAUTH_ATTEMPT_TRANSIENT=true
         fi
-        return 3
     fi
 
-    log_force INFO "Authentication completed successfully"
-    _clear_auth_failures
-    return 0
+    if [ -n "$OAUTH_ATTEMPT_URL" ]; then
+        log_force WARN "Browser approval did not complete for the current device code."
+        return 2
+    fi
+    return 3
 }
 
-# Retry login within the overall timeout.  The return code of an attempt only
-# decides whether the cached device code has to be dropped (2) before the next
-# link is requested; it never decides whether the saved session is deleted.
-# Only an attempt that reported an explicit authentication denial advances
-# ADGUARD_AUTH_RESET_AFTER_FAILURES — a network failure, a timeout or an
-# unapproved device code must leave a valid session untouched.
+# Retry within ADGUARD_AUTH_TIMEOUT.  A pending device code is kept, across
+# early CLI exits and restarts, while more than 30s of it remain.  It is cleared
+# on explicit denial, unknown lifetime, near-expiry, or three consecutive rapid
+# attempts with neither a link nor a transient error.  Only explicit denial
+# advances ADGUARD_AUTH_RESET_AFTER_FAILURES.
 _oauth_login() {
     local total="${ADGUARD_AUTH_TIMEOUT:-900}"
-    local window="${OAUTH_ATTEMPT_WINDOW:-180}"
-    local max_attempts="${OAUTH_MAX_ATTEMPTS:-$((total / window + 1))}"
-    local deadline=$((SECONDS + total)) attempt=0 remaining budget rc=0
-    local auth_denied=false
+    local max_attempts="${OAUTH_MAX_ATTEMPTS:-}"
+    local deadline=$((SECONDS + total)) attempt=0 remaining rc reason failure delay
+    local pending_url="" expires_at=0 pending_delay=2 rapid=0 no_link=0 auth_denied=false
 
+    # Probe once, in this shell; a hung probe is bounded and uses the budget.
+    _auth_login_pty_supported "$((total < 5 ? total : 5))" 2>/dev/null || true
     _oauth_login_banner
     while :; do
         remaining=$((deadline - SECONDS))
         if [ "$remaining" -le 0 ]; then
-            log_force ERROR "Authentication timed out after ${total}s"
-            _record_explicit_auth_denial "$auth_denied" || \
-                log_force ERROR "Could not finish authentication failure recovery"
-            return 1
+            failure="Authentication timed out after ${total}s"
+            break
         fi
         attempt=$((attempt + 1))
-        budget=$((remaining < window ? remaining : window))
         rc=0
-        _oauth_login_attempt "$budget" || rc=$?
+        _oauth_login_attempt "$remaining" "$pending_url" || rc=$?
         [ "$rc" -eq 0 ] && return 0
         [[ "$rc" == 2 || "$rc" == 3 ]] || return 1
+
+        reason=""
         if [ "${OAUTH_ATTEMPT_AUTH_DENIED:-false}" = true ]; then
-            auth_denied=true
+            auth_denied=true reason="Authentication was denied"
+        elif [ "$rc" -eq 2 ]; then
+            no_link=0
+            if [ -z "${OAUTH_ATTEMPT_EXPIRES_AT:-}" ]; then
+                reason="Device code lifetime is unknown"
+            else
+                pending_url="${OAUTH_ATTEMPT_URL}" expires_at="${OAUTH_ATTEMPT_EXPIRES_AT}"
+            fi
+        elif [ -n "$pending_url" ] && [ "${OAUTH_ATTEMPT_RAPID:-false}" = true ] &&
+             [ "${OAUTH_ATTEMPT_TRANSIENT:-false}" != true ]; then
+            no_link=$((no_link + 1))
+            [ "$no_link" -lt 3 ] || reason="The cached device code failed immediately"
+        else
+            no_link=0
         fi
-        if [ "$attempt" -ge "$max_attempts" ]; then
-            log_force ERROR "Authentication failed after ${attempt} attempts"
-            _record_explicit_auth_denial "$auth_denied" || \
-                log_force ERROR "Could not finish authentication failure recovery"
-            return 1
+        if [ -z "$reason" ] && [ -n "$pending_url" ] && [ "$((expires_at - SECONDS))" -le 30 ]; then
+            reason="Device code expired or is about to expire"
         fi
-        if [ "$rc" -eq 2 ] && ! _clear_cli_auth_config; then
-            # Reissuing the code failed locally. That is not an authentication
-            # denial, so it must not advance the session-reset counter.
-            log_force ERROR "Could not clear the cached device code before retrying"
-            return 1
+        if [ -n "$reason" ]; then
+            log_force WARN "${reason}; clearing the cached device code"
+            _clear_cli_auth_config || return 1
+            pending_url="" no_link=0
         fi
-        log_force WARN "Login attempt ${attempt}/${max_attempts} ended; retrying"
-        sleep 2 &
+
+        if [ -n "$max_attempts" ] && [ "$attempt" -ge "$max_attempts" ]; then
+            failure="Authentication failed after ${attempt} attempts"
+            break
+        fi
+        if [ -n "$pending_url" ]; then
+            delay=$pending_delay rapid=0
+            pending_delay=$((pending_delay < 5 ? pending_delay * 2 : 10))
+        elif [ "${OAUTH_ATTEMPT_RAPID:-false}" = true ]; then
+            rapid=$((rapid + 1)) pending_delay=2
+            if [ "$rapid" -ge 6 ]; then
+                failure="Authentication failed after ${attempt} attempts"
+                break
+            fi
+            delay=$((rapid < 5 ? 1 << rapid : 30))
+        else
+            delay=2 rapid=0 pending_delay=2
+        fi
+
+        remaining=$((deadline - SECONDS))
+        [ "$delay" -le "$remaining" ] || delay=$((remaining > 0 ? remaining : 0))
+        log_force WARN "Login attempt ${attempt}${max_attempts:+/${max_attempts}} ended; retrying"
+        sleep "$delay" &
         wait $! 2>/dev/null || true
+        # The delay may have used up the margin of the kept code.
+        if [ -n "$pending_url" ] && [ "$((expires_at - SECONDS))" -le 30 ]; then
+            log_force WARN "Device code expired or is about to expire; clearing the cached device code"
+            _clear_cli_auth_config || return 1
+            pending_url=""
+        fi
     done
+    log_force ERROR "$failure"
+    _record_explicit_auth_denial "$auth_denied" || \
+        log_force ERROR "Could not finish authentication failure recovery"
+    return 1
 }
 
 # =============================================================================
