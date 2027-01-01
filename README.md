@@ -384,6 +384,27 @@ The gateway does not refuse to start on those legacy values. It maps them to `AU
 
 For remote SOCKS access with the preventive firewall disabled, configure proxy credentials and host firewall rules before changing the localhost binding. Preventive SOCKS firewall mode requires the loopback listener. `0.0.0.0` is a bind address. Use the OAuth browser flow for authentication.
 
+### Keep kill switch updates visible in Docker logs
+
+With the kill switch enabled, use these settings in `.env` to keep its heartbeat and summary visible while hiding repetitive CLI `INFO` messages.
+
+```dotenv
+ADGUARD_SHOW_LOG=true
+ADGUARD_SHOW_LOG_LEVEL=INFO
+ADGUARD_CLI_LOG_LEVEL=WARN
+ADGUARD_SHOW_SUMMARY=true
+```
+
+Run `docker compose up -d` to apply the changes, then `docker compose logs -f` to follow the output. Expect a heartbeat on the first check and every fourth check, plus a summary every 20 checks. CLI warnings and errors are forwarded at the configured CLI level, except the one harmless IPv6 error noted below. The CLI can still write `INFO` records to `app.log`.
+
+- **Wrapper logs** use `ADGUARD_SHOW_LOG_LEVEL`. Leave `ADGUARD_CLI_LOG_LEVEL` empty or unset to use the same level for the CLI.
+- **CLI debug logging** turns on when the explicit or inherited CLI level is `DEBUG`. Docker then receives the unfiltered `app.log` stream when forwarding is enabled. All other levels turn CLI debug logging off.
+- **Quiet mode** (`ADGUARD_SHOW_LOG=false`) suppresses regular wrapper messages and stops forwarding `app.log`. The CLI debug setting still applies. OAuth instructions and other `log_force` messages remain visible.
+
+Multi-line CLI records inherit their header's level, so an `ERROR` body stays visible. The filter also shows unrecognized timestamped headers to avoid hiding errors. It recognizes date-like prefixes (`DD.MM.YYYY`, `YYYY-MM-DD`, `YYYY/MM/DD`, `DD-MM-YYYY`), month-name timestamps (`Dec 13 05:00:00`) and 10–13 digit epoch timestamps (optionally fractional, followed by whitespace or `[`), including headers with leading whitespace or ANSI CSI sequences.
+
+By default the filter hides this one harmless IPv6 "Network unreachable (101)" connection error: a `UDP_SOCKET` `udp_socket_create_inner` `ERROR` for an `http3-conn-<n>` tag and a global unicast IPv6 destination whose message ends in `Failed to set socket destination: Network unreachable (101)`. It appears when the CLI tries an IPv6 endpoint on a network without IPv6 and the VPN keeps working. Other CLI messages, including other errors, IPv4 and non-global IPv6 destinations, other errno values, connection tags and components, are shown according to the configured CLI level. Set `ADGUARD_CLI_LOG_LEVEL=DEBUG` to show this message again along with CLI debug logs.
+
 ## Location
 
 Set `ADGUARD_CONNECTION_LOCATION` to a location such as `JP` or `TOKYO`. After browser approval, list available locations from the running CLI:
