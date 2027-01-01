@@ -169,6 +169,18 @@ log_force() {
 #   - Any other line is a continuation of the previous record and inherits its
 #     show/hide decision.  This keeps multi-line error bodies together and
 #     hides multi-line INFO bodies.  An orphan line before any header is shown.
+#   - One harmless CLI failure is hidden below the DEBUG/TRACE threshold: an
+#     ERROR record from component UDP_SOCKET, function udp_socket_create_inner,
+#     connection tag http3-conn-<digits>, with a bracketed global unicast IPv6
+#     destination (2000::/3, no dots) and a message ending in
+#     "Failed to set socket destination: Network unreachable (101)".  It is
+#     logged when the CLI tries an IPv6 endpoint without an IPv6 route and the
+#     VPN keeps working.  Only that single anchored header line is hidden; the
+#     record's level still decides its continuation lines, so following
+#     headerless lines stay visible.  IPv4 destinations, IPv4-mapped, loopback,
+#     link-local, ULA and NAT64 IPv6 destinations, other connection tags, other
+#     errno values, other components, other levels and trailing text stay
+#     visible.  At DEBUG/TRACE the line is shown like any other record.
 #   - ANSI CSI sequences (including ':' parameters) and a trailing CR are
 #     ignored for matching only; the original line bytes are written unchanged.
 #   - The final partial line (no trailing newline) is emitted without adding a
@@ -208,10 +220,19 @@ log_filter_stream() {
     # to inline in [[ =~ ]].
     local header_re='^[[:space:]]*[0-9]{2}\.[0-9]{2}\.[0-9]{4}[[:space:]]+[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}[[:space:]]+([A-Za-z]+)[[:space:]]+\[[0-9]+\]'
     local header_like_re='^[[:space:]]*(\[?([0-9]{4}[-/.][0-9]{2}[-/.][0-9]{2}|[0-9]{2}[-/.][0-9]{2}[-/.][0-9]{4})([T[:space:]][0-9]{2}:[0-9]{2}:[0-9]{2})?|\[?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[[:space:]]+[0-9]{1,2}[[:space:]]+[0-9]{2}:[0-9]{2}:[0-9]{2}|\[?[0-9]{10,13}(\.[0-9]+)?\]?([[:space:]]|\[))'
+    # Anchored whole-line match for the harmless IPv6 "Network unreachable
+    # (101)" UDP_SOCKET error.  Timestamp, pid, connection number, id, IPv6
+    # address and port are variable.  The destination must be a bracketed
+    # global unicast IPv6 address (2000::/3: four hex digits starting with 2
+    # or 3, then ':' and only hex digits/colons, no dots), so IPv4-mapped,
+    # loopback, link-local, ULA and NAT64 destinations stay visible.  The
+    # connection tag must be "http3-conn-" followed by digits.
+    local ipv6_unreachable_re='^[[:space:]]*[0-9]{2}\.[0-9]{2}\.[0-9]{4}[[:space:]]+[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}[[:space:]]+[Ee][Rr][Rr][Oo][Rr][[:space:]]+\[[0-9]+\][[:space:]]+UDP_SOCKET[[:space:]]+udp_socket_create_inner:[[:space:]]+\[http3-conn-[0-9]+\][[:space:]]+\[id=[0-9]+/\[[23][0-9A-Fa-f]{3}:[0-9A-Fa-f:]+\]:[0-9]+\][[:space:]]+Failed to set socket destination: Network unreachable \(101\)$'
     local ansi_re=$'\x1b\\[[0-9:;<=>?]*[ -/]*[@-~]'
 
     local line="" match="" token="" level=99
     local show=1            # fail open before the first record
+    local suppress=0        # hide only the matched IPv6 error header line
     local had_newline=1
 
     while true; do
@@ -236,6 +257,8 @@ log_filter_stream() {
             done
         fi
 
+        suppress=0
+
         if [[ "$match" =~ $header_re ]]; then
             token="${BASH_REMATCH[1]}"
             case "${token,,}" in
@@ -251,13 +274,20 @@ log_filter_stream() {
             else
                 show=0
             fi
+            # Suppress only this single ERROR header line, and only below
+            # DEBUG/TRACE.  show keeps its level-based value so later
+            # headerless lines follow the normal inheritance rule.
+            if [ "$threshold" -gt 0 ] && [ "$level" -eq 3 ] && \
+               [[ "$match" =~ $ipv6_unreachable_re ]]; then
+                suppress=1
+            fi
         elif [[ "$match" =~ $header_like_re ]]; then
             # Timestamped line in a format this filter does not recognize:
             # fail open rather than silently dropping a new CLI format.
             show=1
         fi
 
-        if [ "$show" -eq 1 ]; then
+        if [ "$show" -eq 1 ] && [ "$suppress" -eq 0 ]; then
             if [ "$had_newline" -eq 1 ]; then
                 printf '%s\n' "$line"
             else

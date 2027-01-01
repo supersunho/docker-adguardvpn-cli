@@ -3,7 +3,7 @@ set -uo pipefail
 
 # Test: AdGuard VPN CLI app.log stream level filter.
 #
-# Exercises log_filter_stream() from scripts/lib/logging.sh (U1-U19):
+# Exercises log_filter_stream() from scripts/lib/logging.sh (U1-U20):
 #   - DEBUG/INFO/WARN/ERROR threshold matrix (including TRACE/WARNING/FATAL)
 #   - CLI-specific ADGUARD_CLI_LOG_LEVEL override and inheritance
 #   - substring safety: words like debug/trace/info inside a message do not
@@ -13,6 +13,8 @@ set -uo pipefail
 #     timestamps, leading whitespace, and colon-parameter ANSI CSI variants
 #     fail open
 #   - ANSI CSI prefixes, CRLF, blank lines and final partial lines
+#   - the harmless IPv6 UDP_SOCKET "Network unreachable (101)" ERROR is hidden
+#     below DEBUG, only as a single line, with near misses left visible
 #   - real AdGuard VPN CLI sample fixture, byte-preserving output
 #   - no per-line delay (FIFO line appears before EOF)
 #   - the source app.log is never modified
@@ -309,14 +311,14 @@ assert_filter "U13 empty input yields no output and rc 0" ERROR "${TMP}/empty.in
 
 if [ -f "$FIXTURE" ]; then
     cp "$FIXTURE" "${TMP}/fixture.debug.expected"
-    sed -e '6d' -e '7d' "$FIXTURE" > "${TMP}/fixture.info.expected"
-    sed -n '3p;4p;8,12p' "$FIXTURE" > "${TMP}/fixture.warn.expected"
-    sed -n '4p;8,12p' "$FIXTURE" > "${TMP}/fixture.error.expected"
+    sed -e '4d' -e '6d' -e '7d' "$FIXTURE" > "${TMP}/fixture.info.expected"
+    sed -n '3p;8,12p' "$FIXTURE" > "${TMP}/fixture.warn.expected"
+    sed -n '8,12p' "$FIXTURE" > "${TMP}/fixture.error.expected"
 
     assert_filter "U14 real fixture DEBUG shows every line" DEBUG "$FIXTURE" "${TMP}/fixture.debug.expected"
-    assert_filter "U14 real fixture INFO hides only DEBUG" INFO "$FIXTURE" "${TMP}/fixture.info.expected"
-    assert_filter "U14 real fixture WARN keeps WARN/ERROR + error body" WARN "$FIXTURE" "${TMP}/fixture.warn.expected"
-    assert_filter "U14 real fixture ERROR keeps ERROR + error body" ERROR "$FIXTURE" "${TMP}/fixture.error.expected"
+    assert_filter "U14 real fixture INFO hides DEBUG and the IPv6 UDP_SOCKET error" INFO "$FIXTURE" "${TMP}/fixture.info.expected"
+    assert_filter "U14 real fixture WARN keeps WARN/ERROR + error body (hides IPv6 noise)" WARN "$FIXTURE" "${TMP}/fixture.warn.expected"
+    assert_filter "U14 real fixture ERROR keeps ERROR + error body (hides IPv6 noise)" ERROR "$FIXTURE" "${TMP}/fixture.error.expected"
 else
     fail "U14 fixture missing: ${FIXTURE}"
 fi
@@ -509,6 +511,140 @@ assert_error_variant "epoch" "epoch ERROR survives hidden INFO" \
 : > "${TMP}/u18-leading-info.expected"
 assert_filter "U18 leading-space INFO is hidden" WARN \
     "${TMP}/u18-leading-info.in" "${TMP}/u18-leading-info.expected"
+
+# =============================================================================
+# U20: harmless IPv6 UDP_SOCKET "Network unreachable (101)" error is hidden
+# =============================================================================
+#
+# The CLI logs this ERROR when it tries an IPv6 endpoint on a network without
+# an IPv6 route.  Only that anchored header line is hidden below DEBUG/TRACE.
+# Timestamp, pid, connection number, id, address and port vary between records;
+# the second line exercises those variable parts.
+
+SPAM_LINE='01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[2606:4700::6812:13ac]:443] Failed to set socket destination: Network unreachable (101)'
+SPAM_LINE2='02.02.2027 23:59:59.999999 ERROR [9] UDP_SOCKET udp_socket_create_inner: [http3-conn-17] [id=42/[2001:db8:0:1::7]:8443] Failed to set socket destination: Network unreachable (101)'
+: > "${TMP}/u20-empty.expected"
+
+{
+    printf '%s\n' "$I_LINE" "$SPAM_LINE" "$E_LINE" "$SPAM_LINE2"
+} > "${TMP}/u20-context.in"
+
+cp "${TMP}/u20-context.in" "${TMP}/u20-context.debug.expected"
+printf '%s\n' "$I_LINE" "$E_LINE" > "${TMP}/u20-context.info.expected"
+printf '%s\n' "$E_LINE" > "${TMP}/u20-context.warn.expected"
+printf '%s\n' "$E_LINE" > "${TMP}/u20-context.error.expected"
+
+assert_filter "U20 DEBUG shows the IPv6 UDP_SOCKET error" DEBUG "${TMP}/u20-context.in" "${TMP}/u20-context.debug.expected"
+assert_filter "U20 TRACE shows the IPv6 UDP_SOCKET error" TRACE "${TMP}/u20-context.in" "${TMP}/u20-context.debug.expected"
+assert_filter "U20 INFO hides the IPv6 UDP_SOCKET error" INFO "${TMP}/u20-context.in" "${TMP}/u20-context.info.expected"
+assert_filter "U20 WARN hides the IPv6 UDP_SOCKET error" WARN "${TMP}/u20-context.in" "${TMP}/u20-context.warn.expected"
+assert_filter "U20 ERROR hides the IPv6 UDP_SOCKET error" ERROR "${TMP}/u20-context.in" "${TMP}/u20-context.error.expected"
+
+# Default thresholds (both unset) behave like INFO.
+(
+    unset ADGUARD_SHOW_LOG_LEVEL ADGUARD_CLI_LOG_LEVEL
+    log_filter_stream < "${TMP}/u20-context.in" > "${TMP}/u20-default.out" 2> "${TMP}/u20-default.err"
+) || true
+if cmp -s "${TMP}/u20-context.info.expected" "${TMP}/u20-default.out" && \
+   [ ! -s "${TMP}/u20-default.err" ]; then
+    pass "U20 unset threshold hides the IPv6 UDP_SOCKET error by default"
+else
+    fail "U20 unset threshold did not hide the IPv6 UDP_SOCKET error by default"
+fi
+
+# Effective CLI level DEBUG (environment, no argument) shows it again.
+ADGUARD_SHOW_LOG_LEVEL=INFO ADGUARD_CLI_LOG_LEVEL=DEBUG log_filter_stream \
+    < "${TMP}/u20-context.in" > "${TMP}/u20-cli-debug.out" 2> "${TMP}/u20-cli-debug.err" || true
+if cmp -s "${TMP}/u20-context.debug.expected" "${TMP}/u20-cli-debug.out" && \
+   [ ! -s "${TMP}/u20-cli-debug.err" ]; then
+    pass "U20 ADGUARD_CLI_LOG_LEVEL=DEBUG shows the IPv6 UDP_SOCKET error"
+else
+    fail "U20 ADGUARD_CLI_LOG_LEVEL=DEBUG did not show the IPv6 UDP_SOCKET error"
+fi
+
+# Near misses must stay visible even at ERROR.  A WARN-level copy is checked at
+# WARN, where its own level keeps it visible.
+assert_line_shown() {
+    local name="$1" threshold="$2" line="$3"
+    printf '%s\n' "$line" > "${TMP}/u20-shown.in"
+    printf '%s\n' "$line" > "${TMP}/u20-shown.expected"
+    assert_filter "$name" "$threshold" "${TMP}/u20-shown.in" "${TMP}/u20-shown.expected"
+}
+
+assert_line_shown "U20 near miss: IPv4 bracketed destination stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[142.250.196.78]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: IPv4 plain destination stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/142.250.196.78:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: different errno stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[2606:4700::6812:13ac]:443] Failed to set socket destination: Network unreachable (113)'
+assert_line_shown "U20 near miss: different component stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] NETWORK_MONITORING udp_socket_create_inner: [http3-conn-4] [id=1/[2606:4700::6812:13ac]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: different function stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_bind: [http3-conn-4] [id=1/[2606:4700::6812:13ac]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: WARN level stays (WARN)" WARN \
+    '01.01.2027 07:25:03.180660 WARN  [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[2606:4700::6812:13ac]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: trailing text stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[2606:4700::6812:13ac]:443] Failed to set socket destination: Network unreachable (101) extra'
+
+# IPv4-mapped, loopback, link-local, ULA and NAT64 destinations are not global
+# unicast IPv6 (2000::/3) and must stay visible.
+assert_line_shown "U20 near miss: dotted IPv4-mapped IPv6 (lower) stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[::ffff:192.0.2.1]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: dotted IPv4-mapped IPv6 (upper) stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[::FFFF:192.0.2.1]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: hex IPv4-mapped IPv6 (lower) stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[::ffff:c000:0201]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: hex IPv4-mapped IPv6 (upper) stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[::FFFF:C000:0201]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: expanded IPv4-mapped IPv6 (lower) stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[0:0:0:0:0:ffff:c000:0201]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: expanded IPv4-mapped IPv6 (upper) stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[0:0:0:0:0:FFFF:C000:0201]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: loopback ::1 stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[::1]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: link-local fe80:: stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[fe80::1]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: ULA fd00:: stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[fd00::1]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: NAT64 64:ff9b:: stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[64:ff9b::c000:201]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: quic-conn tag stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [quic-conn-4] [id=1/[2606:4700::6812:13ac]:443] Failed to set socket destination: Network unreachable (101)'
+assert_line_shown "U20 near miss: http3-conn non-numeric tag stays (ERROR)" ERROR \
+    '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-X] [id=1/[2606:4700::6812:13ac]:443] Failed to set socket destination: Network unreachable (101)'
+
+# Global unicast (2000::/3) destinations with real-looking 2606:, 2a06: and
+# 3xxx: prefixes are hidden like the reported line.
+{
+    printf '%s\n' \
+        '01.01.2027 07:25:03.180660 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-4] [id=1/[2606:4700:4700::1111]:443] Failed to set socket destination: Network unreachable (101)' \
+        '01.01.2027 07:25:03.180661 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-5] [id=1/[2a06:98c1:3121::3]:443] Failed to set socket destination: Network unreachable (101)' \
+        '01.01.2027 07:25:03.180662 ERROR [1200] UDP_SOCKET udp_socket_create_inner: [http3-conn-6] [id=1/[3fff:dead:beef::1]:443] Failed to set socket destination: Network unreachable (101)'
+} > "${TMP}/u20-global-unicast.in"
+assert_filter "U20 2606:/2a06:/3xxx: global unicast IPv6 errors are hidden (INFO)" INFO \
+    "${TMP}/u20-global-unicast.in" "${TMP}/u20-empty.expected"
+assert_filter "U20 2606:/2a06:/3xxx: global unicast IPv6 errors are hidden (ERROR)" ERROR \
+    "${TMP}/u20-global-unicast.in" "${TMP}/u20-empty.expected"
+
+# Only the matched header line is hidden; following headerless lines are shown
+# instead of inheriting the suppression.
+{
+    printf '%s\n' "$SPAM_LINE"
+    printf 'headerless line after hidden IPv6 error\n'
+    printf 'second headerless line\n'
+} > "${TMP}/u20-headerless.in"
+printf 'headerless line after hidden IPv6 error\nsecond headerless line\n' > "${TMP}/u20-headerless.expected"
+assert_filter "U20 headerless lines after hidden error stay visible (INFO)" INFO "${TMP}/u20-headerless.in" "${TMP}/u20-headerless.expected"
+assert_filter "U20 headerless lines after hidden error stay visible (WARN)" WARN "${TMP}/u20-headerless.in" "${TMP}/u20-headerless.expected"
+assert_filter "U20 headerless lines after hidden error stay visible (ERROR)" ERROR "${TMP}/u20-headerless.in" "${TMP}/u20-headerless.expected"
+
+# ANSI CSI and CRLF variants match on the stripped text and hide the same way.
+printf '%s\n' "${RED}${SPAM_LINE}${RESET}" > "${TMP}/u20-ansi.in"
+assert_filter "U20 ANSI-colored IPv6 error is hidden (INFO)" INFO "${TMP}/u20-ansi.in" "${TMP}/u20-empty.expected"
+printf '%s\r\n' "$SPAM_LINE" > "${TMP}/u20-crlf.in"
+assert_filter "U20 CRLF IPv6 error is hidden (INFO)" INFO "${TMP}/u20-crlf.in" "${TMP}/u20-empty.expected"
+printf '%s\r\n' "${CSI_COLON}${SPAM_LINE}${RESET}" > "${TMP}/u20-ansi-crlf.in"
+assert_filter "U20 colon-CSI + CRLF IPv6 error is hidden (ERROR)" ERROR "${TMP}/u20-ansi-crlf.in" "${TMP}/u20-empty.expected"
 
 # =============================================================================
 # Additional safety: set -e, log()/log_force() regressions
