@@ -278,7 +278,8 @@ _make_login_stub() {
 #!/bin/bash
 case "\${1:-}" in
     login)
-        printf '%s\n' 'You need to authorize: https://auth.adguard.io/device_code?user_code=TEST-CODE'
+        printf '%s\n' 'You need to authorize in your browser.'
+        printf '%s\n' 'The following link will be available for 1799 seconds: https://auth.adguard.io/device_code?user_code=TEST-CODE'
         ${extra_line}
         sleep ${delay}
         exit ${exit_code}
@@ -364,7 +365,7 @@ test_login_output_auth_error_classification() {
     cat > "${test_dir}/runner.sh" << RUNNER
 #!/bin/bash
 set -uo pipefail
-source <(sed -n '/^_login_output_reports_auth_error() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
+source <(sed -n '/^_login_output_reports_transient_error() {/,/^}/p; /^_login_output_reports_auth_error() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
 _login_output_reports_auth_error 'Error: authentication failed (401)' || exit 1
 _login_output_reports_auth_error 'Invalid credentials' || exit 2
 _login_output_reports_auth_error 'dial tcp: network is unreachable' && exit 3
@@ -394,7 +395,7 @@ set -uo pipefail
 export PATH="${test_dir}/bin:\${PATH}"
 export ADGUARD_SHOW_LOG=false
 source "${PROJECT_DIR}/scripts/lib/logging.sh"
-source <(sed -n '/^_login_output_reports_auth_error() {/,/^}/p; /^_oauth_login_attempt() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
+source <(sed -n '/^_login_output_reports_transient_error() {/,/^}/p; /^_login_output_reports_auth_error() {/,/^}/p; /^_oauth_login_attempt() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
 _clear_auth_failures() { :; }
 start=\$SECONDS
 _oauth_login_attempt 1
@@ -425,8 +426,10 @@ test_login_success_during_final_wait_is_not_timeout() {
     local test_dir rc=0 output
     test_dir=$(mktemp -d)
     mkdir -p "${test_dir}/bin"
-    # Approval completes 0.5s before the 4s budget expires.
-    _make_login_stub "${test_dir}/bin" 3.5 0
+    # Approval at 2s of a 4s budget: the whole-second clock may end an attempt up
+    # to 1s early.  Exit 0 after the limit is reached is covered by
+    # test_success_during_cleanup_is_success in test_login_link_reuse.sh.
+    _make_login_stub "${test_dir}/bin" 2 0
 
     cat > "${test_dir}/runner.sh" << RUNNER
 #!/bin/bash
@@ -434,7 +437,7 @@ set -uo pipefail
 export PATH="${test_dir}/bin:\${PATH}"
 export ADGUARD_SHOW_LOG=false
 source "${PROJECT_DIR}/scripts/lib/logging.sh"
-source <(sed -n '/^_login_output_reports_auth_error() {/,/^}/p; /^_oauth_login_attempt() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
+source <(sed -n '/^_login_output_reports_transient_error() {/,/^}/p; /^_login_output_reports_auth_error() {/,/^}/p; /^_oauth_login_attempt() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
 _clear_auth_failures() { :; }
 start=\$SECONDS
 _oauth_login_attempt 4
@@ -459,9 +462,11 @@ RUNNER
 # Run the real _oauth_login against a mock CLI and assert that the saved
 # session survives and the reset counter holds the expected value.
 # Arguments: label, mock delay, mock exit code, expected counter (0 = no file),
-# optional extra CLI output line.
+# optional extra CLI output line, optional expected CLI config state
+# (present by default; explicit denials clear the cached device code).
 _assert_oauth_run_keeps_session() {
     local label="$1" delay="$2" exit_code="$3" expected_counter="$4" extra="${5:-}"
+    local expected_conf="${6:-present}"
     local test_dir rc=0
     test_dir=$(mktemp -d)
     mkdir -p "${test_dir}/bin"
@@ -481,11 +486,15 @@ printf 'session\n' > "\$DATA_DIR/session.json"
 printf 'cli config\n' > "\$DATA_DIR/adguardvpn-cli.conf"
 source "${PROJECT_DIR}/scripts/lib/logging.sh"
 source <(sed -n '/^_clear_auth_failures() {/,/^_oauth_login_banner() {/p' "${PROJECT_DIR}/scripts/init.sh" | sed '\$d')
-source <(sed -n '/^_login_output_reports_auth_error() {/,/^}/p; /^_oauth_login_attempt() {/,/^}/p; /^_oauth_login() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
+source <(sed -n '/^_login_output_reports_transient_error() {/,/^}/p; /^_login_output_reports_auth_error() {/,/^}/p; /^_oauth_login_attempt() {/,/^}/p; /^_oauth_login() {/,/^}/p' "${PROJECT_DIR}/scripts/init.sh")
 _oauth_login_banner() { :; }
 _oauth_login || true
 [ -f "\$DATA_DIR/session.json" ] || exit 10
-[ -f "\$DATA_DIR/adguardvpn-cli.conf" ] || exit 11
+if [ "${expected_conf}" = absent ]; then
+    [ ! -e "\$DATA_DIR/adguardvpn-cli.conf" ] || exit 11
+else
+    [ -f "\$DATA_DIR/adguardvpn-cli.conf" ] || exit 11
+fi
 if [ -e "\$AUTH_FAILURE_FILE" ]; then
     [ "\$(cat "\$AUTH_FAILURE_FILE")" = "${expected_counter}" ] || exit 12
 elif [ "${expected_counter}" != "0" ]; then
@@ -512,7 +521,7 @@ test_device_code_timeout_does_not_reset_session() {
 test_explicit_denial_after_device_code_is_counted() {
     _assert_oauth_run_keeps_session \
         "an explicit denial counts even when a device code was issued" 0.2 1 1 \
-        'authentication failed: access denied'
+        'authentication failed: access denied' absent
 }
 
 test_mixed_network_auth_error_does_not_reset_session() {

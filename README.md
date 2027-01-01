@@ -90,7 +90,7 @@ Run the quick start from `cp .env.example .env`. `docker compose down -v` delete
 
 ### Authentication Setup
 
-Approve a new device link whenever the CLI requests one, including after a restart or recreate. Always use the newest link in `docker compose logs adguard-vpn-cli`.
+Approve the device link shown in `docker compose logs adguard-vpn-cli`. The wrapper keeps showing the same link while its device code is valid, including across early CLI exits and container restarts that keep the same data directory; if it prints a different link, use the newest one.
 
 <details>
 <summary>OAuth retry and reset behavior</summary>
@@ -103,9 +103,9 @@ Approve a new device link whenever the CLI requests one, including after a resta
 </picture>
 </p>
 
-`ADGUARD_AUTH_TIMEOUT` is the total login budget per startup (900 seconds by default). Attempts normally last up to 180 seconds or the remaining budget. The service may expire a device code earlier. After a failed attempt that issued a code, the wrapper clears the CLI configuration that holds it before retrying. It reapplies environment-managed CLI settings after login.
+`ADGUARD_AUTH_TIMEOUT` is the total login budget per startup (900 seconds by default). Stopping a login attempt that is still running can take up to 3 seconds longer. The CLI may end an attempt while its device code is still valid; the wrapper then keeps that code and retries, so the link stays the same while more than 30 seconds of its lifetime remain. While an attempt shows a link with a readable lifetime, it waits for approval until the code expires or the login budget ends. A new link is requested when the code is about to expire, authentication is denied, its lifetime cannot be read, or the CLI repeatedly fails quickly without showing a link or reporting a network error. Repeated immediate failures without a pending code end the login before the budget is used up. Environment-managed CLI settings are reapplied after login.
 
-After `ADGUARD_AUTH_RESET_AFTER_FAILURES` failed login runs (default 3), the wrapper clears CLI authentication state and the failure counter. The data directory, firewall settings, IP detection settings, and enabled persistent identity are preserved.
+After `ADGUARD_AUTH_RESET_AFTER_FAILURES` failed login runs in which an explicit authentication denial was reported (default 3), the wrapper clears CLI authentication state and the failure counter. Transient network or CLI failures, timeouts, and unapproved device codes do not advance this counter. The data directory, firewall settings, IP detection settings, and enabled persistent identity are preserved.
 
 </details>
 
@@ -335,7 +335,7 @@ The gateway does not refuse to start on those legacy values. It maps them to `AU
 | `ADGUARD_BOUND_IF_OVERRIDE` | Override bound network interface (empty = auto) | _(empty)_ | Interface name or empty |
 | **Authentication** | | | |
 | `ADGUARD_AUTH_TIMEOUT` | Total OAuth retry budget in seconds per startup | `900` | Positive integer |
-| `ADGUARD_AUTH_RESET_AFTER_FAILURES` | Consecutive failed login runs before clearing CLI authentication state | `3` | Positive integer |
+| `ADGUARD_AUTH_RESET_AFTER_FAILURES` | Failed login runs with an explicit authentication denial before clearing CLI authentication state | `3` | Positive integer |
 | **SOCKS proxy** _(when `ADGUARD_CONNECTION_TYPE=SOCKS`)_ | | | |
 | `ADGUARD_SOCKS5_USERNAME` | SOCKS5 proxy username (optional on localhost; set with a password before exposing the proxy) | _(empty)_ | String or empty |
 | `ADGUARD_SOCKS5_PASSWORD` | SOCKS5 proxy password (optional on localhost; set with a username before exposing the proxy) | _(empty)_ | String or empty |
@@ -430,7 +430,7 @@ Start with `docker compose logs adguard-vpn-cli`.
 
 | Symptom | What to check |
 | --- | --- |
-| OAuth link expired | Open the newest link in the logs. Keep the same data mount across attempts. [Authentication Setup](#authentication-setup) |
+| OAuth link expired | Open the newest link in the logs. The wrapper reuses the same link while its device code is valid and shows a new one after it expires or is rejected. Keep the same data mount across attempts. [Authentication Setup](#authentication-setup) |
 | Data directory is unwritable | For the default bind mount, run `sudo chown -R 1001:1001 ./data`. Use your custom UID/GID if you rebuilt the image. |
 | Gateway keeps restarting | Check browser approval, configuration errors, startup network access, and TUN device permissions. |
 | Kill switch exits | Check the logs for service loss, exhausted IP probes, a detected leak, or firewall integrity failure. On slow links, review the probe interval and retry settings. |
