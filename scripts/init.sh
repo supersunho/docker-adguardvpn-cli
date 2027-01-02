@@ -117,6 +117,16 @@ _init_shutdown() {
 
 trap _init_shutdown TERM INT
 
+# =============================================================================
+# CLI version
+# =============================================================================
+
+# Runs before the first CLI use, so that login and configuration use the
+# selected version.  Neither installing nor `update` needs a login.  With the
+# preventive firewall, the quarantine installed by PID 1 already allows the
+# gateway's own TCP/UDP egress.
+cli_version_select || exit $?
+
 _authentication_is_available() {
     local status_output status_exit=0
     status_output="$(rc_cli_run 5 status 2>&1)" || status_exit=$?
@@ -529,15 +539,6 @@ else
 fi
 
 # =============================================================================
-# Auto-update
-# =============================================================================
-
-if [ "${ADGUARD_AUTO_UPDATE,,}" = "true" ]; then
-    log INFO "Updating AdGuard VPN CLI..."
-    rc_cli_run 120 update -y
-fi
-
-# =============================================================================
 # Configuration
 # =============================================================================
 
@@ -552,15 +553,22 @@ log INFO "Configuring AdGuard VPN..."
 # the configured route ownership was silently not applied.  In SOCKS mode the
 # CLI routing option is irrelevant, so a rejection must not stop startup —
 # main's warn-and-continue behavior is preserved for that path.
+_config_supported() {
+    cli_supports "set-$1" && return 0
+    log WARN "Config '$1' is not supported by this AdGuard VPN CLI version; skipping"
+    return 1
+}
+
 _config_set() {
     local option="$1" value="$2"
+    _config_supported "$option" || return 0
     rc_cli_run 10 config set-"${option}" "${value}" 2>/dev/null || \
-        log WARN "Config '${option}' rejected (adguardvpn-cli may have deprecated this option)"
+        log WARN "Config '${option}' rejected by adguardvpn-cli; continuing"
 }
 
 _config_set_required() {
     local option="$1" value="$2"
-    if ! rc_cli_run 10 config set-"${option}" "${value}" 2>/dev/null; then
+    if ! _config_supported "$option" || ! rc_cli_run 10 config set-"${option}" "${value}" 2>/dev/null; then
         log_force ERROR "Config '${option}' rejected for value '${value}' — refusing to continue"
         exit 78
     fi
@@ -614,12 +622,16 @@ fi
 
 if [ "${ADGUARD_SET_SYSTEM_DNS,,}" = false ]; then
     log INFO "Disabling system DNS changes"
-    rc_cli_run 10 config set-change-system-dns off
+    if _config_supported change-system-dns; then
+        rc_cli_run 10 config set-change-system-dns off
+    fi
 fi
 
 if [ "${ADGUARD_SEND_REPORTS,,}" = false ]; then
     log INFO "Disabling crash reporting"
-    rc_cli_run 10 config set-crash-reporting off
+    if _config_supported crash-reporting; then
+        rc_cli_run 10 config set-crash-reporting off
+    fi
 fi
 
 # =============================================================================

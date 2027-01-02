@@ -132,7 +132,8 @@ RUN set -eu; \
         echo "❌ Version mismatch: requested package ${PACKAGE_VERSION}, installed ${INSTALLED_VERSION}" >&2; \
         exit 1; \
     fi && \
-    echo "✅ AdGuard VPN CLI ${INSTALLED_VERSION} verified for source tag ${ACTUAL_VERSION}"
+    echo "✅ AdGuard VPN CLI ${INSTALLED_VERSION} verified for source tag ${ACTUAL_VERSION}" && \
+    echo "${INSTALLED_VERSION}" > /etc/adguardvpn-cli-base-version
 
 # Create non-root user with configurable UID/GID
 RUN groupadd -g ${PGID} appuser && \
@@ -158,6 +159,10 @@ WORKDIR /opt/adguardvpn_cli
 COPY --chmod=755 ./scripts/ ./scripts/
 
 ENV HOME=/home/appuser
+
+# The requested build-arg: an exact tag in CI, "latest" for a default local
+# build.  The resolved version is in /etc/adguardvpn-cli-base-version.
+LABEL org.supersunho.adguardvpn-cli.base-version="${AGCLI_VERSION}"
 
 USER appuser
 

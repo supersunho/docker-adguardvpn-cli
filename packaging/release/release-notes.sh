@@ -25,10 +25,12 @@
 #
 # Environment:
 #   RELEASE_TAG       Required. Tag being published (e.g. v2.1.1 or v2.1.1-beta.1).
-#   SOURCE_VERSION    Optional. Upstream AdGuard VPN CLI version (e.g. v1.8.3).
+#   SOURCE_VERSION    Required. Base upstream AdGuard VPN CLI version (e.g. v1.9.4).
 #   PRERELEASE        Optional. true|false (default: inferred from RELEASE_TAG).
 #   TARGET_COMMIT     Optional. Commit being released (default: HEAD).
 #   PROMOTED_FROM     Optional. Pre-release tag promoted to stable.
+#   OUTDATED_CLI_REASON Optional. Approved reason for shipping an older stable
+#                     CLI base; shown near the top of the notes when non-empty.
 #   UPGRADE_NOTES     Optional. Extra Markdown added to the Upgrade notes section.
 #   NOTES_DIR         Optional. Override curated notes directory (default: packaging/release-notes).
 #   REPO_DIR          Optional. Git repository directory to inspect (default: .).
@@ -42,6 +44,7 @@ SOURCE_VERSION="${SOURCE_VERSION:-}"
 PRERELEASE="${PRERELEASE:-}"
 TARGET_COMMIT="${TARGET_COMMIT:-HEAD}"
 PROMOTED_FROM="${PROMOTED_FROM:-}"
+OUTDATED_CLI_REASON="${OUTDATED_CLI_REASON:-}"
 UPGRADE_NOTES="${UPGRADE_NOTES:-}"
 REPO_DIR="${REPO_DIR:-.}"
 OUTPUT_FILE="${OUTPUT_FILE:-}"
@@ -56,8 +59,45 @@ die() {
     exit 1
 }
 
+# Flatten a reason into one printable line and cap its length.
+normalize_reason() {
+    local value="$1"
+    value=$(printf '%s' "$value" \
+        | LC_ALL=C tr '\015\012\011' '   ' \
+        | LC_ALL=C tr -d '\000-\037\177' \
+        | LC_ALL=C tr -s ' ')
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    if [ "${#value}" -gt 1000 ]; then
+        value="${value:0:1000}..."
+    fi
+    printf '%s' "$value"
+}
+
+# Escape inline Markdown punctuation so an operator-supplied reason renders as
+# plain text and cannot inject headings, links, HTML, code, or tables.
+escape_markdown_inline() {
+    local value="$1"
+    value="${value//\\/\\\\}"
+    value=$(printf '%s' "$value" | sed -e 's/[][`*_{}()#+!|~<>]/\\&/g')
+    printf '%s' "$value"
+}
+
 if [ -z "$RELEASE_TAG" ] || [ -z "$OUTPUT_FILE" ]; then
     die "RELEASE_TAG and OUTPUT_FILE are required"
+fi
+
+if [ -z "$SOURCE_VERSION" ]; then
+    die "SOURCE_VERSION is required so release notes state the AdGuard VPN CLI base version"
+fi
+if ! [[ "$SOURCE_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+    die "SOURCE_VERSION must be a CLI version such as v1.9.4 (got '${SOURCE_VERSION}')"
+fi
+
+OUTDATED_REASON_TEXT="$(normalize_reason "$OUTDATED_CLI_REASON")"
+OUTDATED_REASON_MARKDOWN=""
+if [ -n "$OUTDATED_REASON_TEXT" ]; then
+    OUTDATED_REASON_MARKDOWN="$(escape_markdown_inline "$OUTDATED_REASON_TEXT")"
 fi
 
 if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -250,10 +290,15 @@ mkdir -p "$(dirname "$OUTPUT_FILE")"
 
 {
     printf '# AdGuard VPN CLI %s\n\n' "$RELEASE_TAG"
-    if [ -n "$SOURCE_VERSION" ]; then
+    # shellcheck disable=SC2016 # Backticks are Markdown code spans.
+    printf 'Built on AdGuard VPN CLI `%s` as its base version. To select another AdGuard VPN CLI version, set `ADGUARD_CLI_VERSION`.\n\n' "$SOURCE_VERSION"
+    if [ -n "$OUTDATED_REASON_MARKDOWN" ]; then
         # shellcheck disable=SC2016 # Backticks are Markdown code spans.
-        printf -- '- **AdGuard VPN CLI Source Version**: `%s`\n' "$SOURCE_VERSION"
+        printf '> **⚠️ AdGuard VPN CLI base exception:** this release ships the older stable base `%s`. Reason: %s\n\n' \
+            "$SOURCE_VERSION" "$OUTDATED_REASON_MARKDOWN"
     fi
+    # shellcheck disable=SC2016 # Backticks are Markdown code spans.
+    printf -- '- **AdGuard VPN CLI Source Version**: `%s`\n' "$SOURCE_VERSION"
     # shellcheck disable=SC2016 # Backticks are Markdown code spans.
     printf -- '- **Image version**: `%s`\n' "$BUILD_VERSION_CLEAN"
     # shellcheck disable=SC2016 # Backticks are Markdown code spans.

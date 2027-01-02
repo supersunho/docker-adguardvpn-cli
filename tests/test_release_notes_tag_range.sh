@@ -22,6 +22,10 @@
 #  10. Output hygiene: LF only (no CR), zero leading-indent on Markdown headings
 #      (the historical 18-space heredoc indent bug), BREAKING CHANGE footer
 #      extracted into Upgrade notes
+#  11. Base CLI version is stated near the top for pre-releases and stable,
+#      ADGUARD_CLI_VERSION is mentioned, an approved outdated_cli_reason is
+#      included safely even when hostile multi-line Markdown, and a missing or
+#      malformed SOURCE_VERSION fails closed
 #
 # Usage:  bash tests/test_release_notes_tag_range.sh
 #
@@ -111,10 +115,27 @@ get_prev_tag() {
         REPO_DIR="$repo" \
         RELEASE_TAG="$tag" \
         TARGET_COMMIT="$target" \
+        SOURCE_VERSION="v1.9.4" \
         OUTPUT_FILE="$out" \
         GITHUB_OUTPUT="$gh_out" \
             bash "$NOTES_SCRIPT" >/dev/null
         sed -n 's/^prev_tag=//p' "$gh_out" | tail -n1
+    )
+}
+
+# Run the real generator with an explicit SOURCE_VERSION and optional reason.
+run_notes() {
+    local repo="$1" tag="$2" target="$3" out="$4" source_version="$5" reason="${6:-}"
+    (
+        cd /tmp
+        env -u GITHUB_OUTPUT \
+            REPO_DIR="$repo" \
+            RELEASE_TAG="$tag" \
+            TARGET_COMMIT="$target" \
+            SOURCE_VERSION="$source_version" \
+            OUTDATED_CLI_REASON="$reason" \
+            OUTPUT_FILE="$out" \
+            bash "$NOTES_SCRIPT" >/dev/null
     )
 }
 
@@ -375,6 +396,79 @@ if git -C "$PROJECT_DIR" rev-parse --verify refs/tags/v2.1.1 >/dev/null 2>&1 && 
     assert_contains "repo fixture: v2.1.1 covers 36 commits from v2.1.0..beta.3" "$body" "(36 non-merge commits)"
     rm -rf "$out" "${out}.gh"
 fi
+
+# =============================================================================
+# Scenario 11: Base CLI version, ADGUARD_CLI_VERSION note, outdated reason
+# =============================================================================
+{
+    repo=$(mktemp -d)
+    new_repo "$repo"
+    commit_on "$repo" "feat: v2.0.0"
+    git -C "$repo" tag v2.0.0
+    commit_on "$repo" "feat: beta feature"
+    git -C "$repo" tag v2.1.0-beta.1
+    commit_on "$repo" "fix: stable fix"
+    out=$(mktemp)
+
+    run_notes "$repo" "v2.1.0-beta.2" HEAD "$out" "v1.9.4"
+    body=$(cat "$out")
+    top=$(head -n 5 "$out")
+    assert_contains "prerelease notes state base CLI version near the top" "$top" 'Built on AdGuard VPN CLI `v1.9.4` as its base version'
+    assert_contains "prerelease notes mention ADGUARD_CLI_VERSION" "$top" "ADGUARD_CLI_VERSION"
+    assert_contains "prerelease notes keep the Source Version label" "$body" '- **AdGuard VPN CLI Source Version**: `v1.9.4`'
+    assert_not_contains "no base exception without a reason" "$body" "AdGuard VPN CLI base exception"
+
+    run_notes "$repo" "v2.1.0" HEAD "$out" "v1.9.4"
+    body=$(cat "$out")
+    top=$(head -n 5 "$out")
+    assert_contains "stable notes state base CLI version near the top" "$top" 'Built on AdGuard VPN CLI `v1.9.4` as its base version'
+    assert_contains "stable notes mention ADGUARD_CLI_VERSION" "$top" "ADGUARD_CLI_VERSION"
+    assert_contains "stable notes keep the Source Version label" "$body" '- **AdGuard VPN CLI Source Version**: `v1.9.4`'
+
+    run_notes "$repo" "v2.1.0" HEAD "$out" "v1.8.3" "v1.9.4 regressed TUN mode"
+    body=$(cat "$out")
+    assert_contains "outdated reason is included near the top" "$(head -n 8 "$out")" "v1.9.4 regressed TUN mode"
+    assert_contains "outdated reason line names the base exception" "$body" "AdGuard VPN CLI base exception"
+    assert_contains "outdated notes keep the Source Version label" "$body" '- **AdGuard VPN CLI Source Version**: `v1.8.3`'
+
+    hostile_reason=$'upstream regression in TUN mode\n## Injected heading\n- fake bullet\n<script>alert(1)</script> [click](https://evil.example) `code` *bold*'
+    run_notes "$repo" "v2.1.0" HEAD "$out" "v1.8.3" "$hostile_reason"
+    body=$(cat "$out")
+    assert_not_contains "hostile reason cannot inject a heading line" "$body" $'\n## Injected heading'
+    assert_contains "hostile reason is flattened onto one line" "$body" 'upstream regression in TUN mode \#\# Injected heading'
+    assert_contains "hostile reason raw HTML is escaped" "$body" '\<script\>alert\(1\)\</script\>'
+    assert_contains "hostile reason Markdown link is escaped" "$body" '\[click\]\(https://evil.example\)'
+    assert_contains "hostile reason code span is escaped" "$body" '\`code\`'
+    assert_contains "hostile reason emphasis is escaped" "$body" '\*bold\*'
+    assert_contains "hostile reason keeps the Source Version label intact" "$body" '- **AdGuard VPN CLI Source Version**: `v1.8.3`'
+
+    rc=0
+    missing_out=$(cd /tmp && env -u GITHUB_OUTPUT -u SOURCE_VERSION \
+        REPO_DIR="$repo" RELEASE_TAG=v2.1.0 TARGET_COMMIT=HEAD OUTPUT_FILE="$out" \
+        bash "$NOTES_SCRIPT" 2>&1) || rc=$?
+    if [ "$rc" -ne 0 ] && [[ "$missing_out" == *"SOURCE_VERSION is required"* ]]; then
+        echo "  PASS: missing SOURCE_VERSION fails closed"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: missing SOURCE_VERSION must fail closed (rc=${rc}, out=${missing_out})"
+        FAIL=$((FAIL + 1))
+    fi
+
+    rc=0
+    invalid_out=$(cd /tmp && env -u GITHUB_OUTPUT \
+        REPO_DIR="$repo" RELEASE_TAG=v2.1.0 TARGET_COMMIT=HEAD OUTPUT_FILE="$out" \
+        SOURCE_VERSION='v1.9.4`x`' \
+        bash "$NOTES_SCRIPT" 2>&1) || rc=$?
+    if [ "$rc" -ne 0 ] && [[ "$invalid_out" == *"SOURCE_VERSION must be a CLI version"* ]]; then
+        echo "  PASS: malformed SOURCE_VERSION fails closed"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: malformed SOURCE_VERSION must fail closed (rc=${rc}, out=${invalid_out})"
+        FAIL=$((FAIL + 1))
+    fi
+
+    rm -rf "$repo" "$out"
+}
 
 # =============================================================================
 # Static checks: both workflows call the SAME script, no inline YAML notes

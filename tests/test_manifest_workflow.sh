@@ -200,7 +200,7 @@ test_merge_fails_on_missing_arch() {
 
 test_manifest_uses_full_build_version() {
     if grep -q "VERSION=\"\${{ needs.prepare.outputs.build_version_tag }}\"" "$WORKFLOW" && \
-       grep -q "ARCH_IMAGES+=(\"\${PREFIX}:\${VERSION}-\${arch}\")" "$WORKFLOW"; then
+       grep -qF 'DIGEST_REFS+=("${PREFIX}@${ARCH_DIGESTS[$i]}")' "$WORKFLOW"; then
         echo "  PASS: Version manifests use the full project version"
         PASS=$((PASS + 1))
     else

@@ -16,7 +16,7 @@
 # =============================================================================
 #
 # _CONFIG_KEYS ordered list of key names
-# _CONFIG_TYPE[key]       type: bool|port|positive_int|bounded_int|non_negative_int|ip|dns|enum|string
+# _CONFIG_TYPE[key]       type: bool|port|positive_int|bounded_int|non_negative_int|ip|dns|enum|cli_version|string
 # _CONFIG_DEFAULT[key]    default value
 # _CONFIG_DESC[key]       human-readable description
 # _CONFIG_ENUM[key]       comma-separated valid values (for type=enum) or "lo,hi" for type=bounded_int
@@ -121,14 +121,19 @@ _config_define_schema() {
         "Send anonymous telemetry data"
 
     # ---------- Application ----------
+    _config_add "ADGUARD_CLI_VERSION" \
+        "cli_version" "" \
+        "Exact AdGuard VPN CLI version to run, e.g. v1.8.3 (empty = the version built into the image, or the newest with ADGUARD_AUTO_UPDATE=true)" \
+        "" "true"
+
     _config_add "ADGUARD_AUTO_UPDATE" \
         "bool" "false" \
-        "Automatically update AdGuard VPN CLI on startup"
+        "Update AdGuard VPN CLI to the newest version at each start (ignored when ADGUARD_CLI_VERSION is set)"
 
     _config_add "ADGUARD_UPDATE_CHANNEL" \
         "enum" "release" \
-        "Update channel: release, beta, or dev" \
-        "release,beta,dev"
+        "Update channel: release, beta, or nightly" \
+        "release,beta,nightly"
 
     _config_add "ADGUARD_SHOW_HINTS" \
         "enum" "on" \
@@ -318,6 +323,10 @@ config_normalize() {
                     # rather than preserve it.  Unmappable values still fail.
                     export "${key}=AUTO"
                     log_force WARN "${key}: legacy value '${val}' is no longer supported by AdGuard VPN CLI; using AUTO (the CLI default this deployment already used). Migration: set ADGUARD_TUN_ROUTING_MODE=AUTO (or SCRIPT/NONE) in .env and recreate the container — see README 'TUN routing mode migration'."
+                elif [ "$key" = ADGUARD_UPDATE_CHANNEL ] && [ "${val,,}" = dev ]; then
+                    # The CLI rejects "dev"; nightly is its development channel.
+                    export "${key}=nightly"
+                    log_force WARN "${key}: legacy value '${val}' is not accepted by AdGuard VPN CLI; using nightly. Set ADGUARD_UPDATE_CHANNEL=nightly, beta or release in .env."
                 else
                     log ERROR "${key}: must be one of ${_CONFIG_ENUM[$key]} (got '${val}')"
                     err=1
@@ -401,6 +410,15 @@ config_validate() {
                 done
                 if [ "$valid" = false ]; then
                     log ERROR "${key}: must be one of ${_CONFIG_ENUM[$key]} (got '${val}')"
+                    err=1
+                fi
+                ;;
+            cli_version)
+                if ! [[ $val =~ ^v?[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-release)?$ ]]; then
+                    # %q keeps the rejected value on one line, control characters escaped.
+                    local shown
+                    printf -v shown '%q' "$val"
+                    log ERROR "${key}: must be empty or X.Y.Z with an optional v prefix (got ${shown}); to run the newest version set ADGUARD_AUTO_UPDATE=true instead"
                     err=1
                 fi
                 ;;
