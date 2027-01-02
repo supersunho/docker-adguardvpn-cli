@@ -315,6 +315,37 @@ docker compose up -d
 
 Start with [`.env.example`](.env.example). Most deployments only need a mode and [server location](#location). See [Preventive firewall](#preventive-firewall) for the settings needed to admit shared-network workloads.
 
+### Choosing the CLI version
+
+One image can run different AdGuard VPN CLI versions. The version is selected at each container start, before login:
+
+1. `ADGUARD_CLI_VERSION` set (for example `v1.8.3`): exactly that version. `ADGUARD_AUTO_UPDATE` is ignored, and the log says so.
+2. `ADGUARD_AUTO_UPDATE=true`: the newest version on `ADGUARD_UPDATE_CHANNEL`.
+3. Neither: the version built into the image. A CLI changed inside an existing container keeps running until the container is recreated.
+
+After changing `.env`, run `docker compose up -d`. `docker restart` does not re-read `.env`. The startup log shows the running version, the image's base version and why it was selected. The image label `org.supersunho.adguardvpn-cli.base-version` records the version requested at build time.
+
+| CLI version | Support level |
+| --- | --- |
+| `1.8.3`, `1.9.4` | Verified with live connections |
+| Any other version from `1.6.24` | Accepted but not verified; one warning is logged. Settings the CLI does not support are skipped with a log line |
+| Older than `1.6.24` | Refused; startup stops |
+
+A pinned version that is already installed needs no download. Otherwise the container downloads the release's `install.sh`, checks it against the SHA256 digest published by GitHub, and installs into a staging directory before replacing the current CLI. The checksum covers only AdGuard's `install.sh`: that script then downloads the CLI package over HTTPS from AdGuard's GitHub releases, checks only that the archive can be read, and does not verify its checksum or signature. Recreating the container starts from the image again, so the pinned version is downloaded again. AdGuard's own update notice still appears on an older pinned version.
+
+If a pinned version cannot be installed, startup stops with the reason and a remedy in the log. No other version is used, and the previous CLI is left in place. The container waits two minutes before exiting, so that `restart: unless-stopped` does not exhaust GitHub's API limit.
+
+| Exit code | Reason |
+| --- | --- |
+| `1` | Invalid value, such as `latest` (use `ADGUARD_AUTO_UPDATE=true`) |
+| `69` | The version does not exist upstream |
+| `70` | The installer failed or installed a different version |
+| `75` | Network problem or GitHub API limit |
+| `76` | Installer digest missing or mismatched |
+| `78` | Version below `1.6.24` (no waiting) |
+
+A failed or interrupted auto-update logs a warning and restores the previous version. With the preventive firewall, downloads use the gateway's pre-connect access, so they leave directly rather than through the VPN.
+
 ### TUN routing mode migration
 
 `ADGUARD_TUN_ROUTING_MODE` accepts `AUTO`, `SCRIPT`, or `NONE`. The AdGuard VPN CLI no longer recognises the older `TUN_ONLY` and `PROXY_ONLY` values: it rejects them and keeps its own default routing, so an `.env` that still carries one of them has effectively been running on `AUTO`.
@@ -364,8 +395,9 @@ The gateway does not refuse to start on those legacy values. It maps them to `AU
 | `ADGUARD_CUSTOM_DNS` | Custom DNS server address | `1.1.1.1` | IPv4 or hostname |
 | `ADGUARD_SET_SYSTEM_DNS` | Allow AdGuard VPN to change the system DNS configuration | `false` | `true` / `false` |
 | **Updates & telemetry** | | | |
-| `ADGUARD_AUTO_UPDATE` | Automatically update AdGuard VPN CLI on startup | `false` | `true` / `false` |
-| `ADGUARD_UPDATE_CHANNEL` | Update channel | `release` | `release` / `beta` / `dev` |
+| `ADGUARD_CLI_VERSION` | Exact AdGuard VPN CLI version to run. See [Choosing the CLI version](#choosing-the-cli-version) | _(empty)_ | `X.Y.Z` or `vX.Y.Z`, 1.6.24 or newer |
+| `ADGUARD_AUTO_UPDATE` | Update AdGuard VPN CLI to the newest version at each start; ignored when `ADGUARD_CLI_VERSION` is set | `false` | `true` / `false` |
+| `ADGUARD_UPDATE_CHANNEL` | Update channel used by `ADGUARD_AUTO_UPDATE`. The legacy value `dev` is treated as `nightly` | `release` | `release` / `beta` / `nightly` |
 | `ADGUARD_SEND_REPORTS` | Send crash reports to AdGuard | `false` | `true` / `false` |
 | `ADGUARD_TELEMETRY` | Send anonymous telemetry data | `false` | `true` / `false` |
 | **Logging & UI** | | | |
@@ -418,6 +450,8 @@ docker compose exec adguard-vpn-cli adguardvpn-cli list-locations
 [`v2.1.1`](https://github.com/supersunho/docker-adguardvpn-cli/releases/tag/v2.1.1) was promoted from `v2.1.1-beta.3` and includes AdGuard VPN CLI `v1.8.3`. Docker Hub and GHCR publish images for `linux/amd64`, `linux/arm64`, and `linux/arm/v7`. The release notes include the full changelog, upgrade instructions, and platform digests.
 
 ### Release process (CI/CD)
+
+Every published image must use the newest official stable AdGuard VPN CLI release as its base version, and the release notes state that base version; users can select another version with `ADGUARD_CLI_VERSION`. Both workflows verify the base version against upstream's latest stable release before building, pushing, or promoting, and block unknown, pre-release, or newer-than-latest unverified versions. The only exception is the optional `outdated_cli_reason` workflow input: a non-empty reason permits an older stable base only after the API confirms that its tag is a published, non-prerelease upstream release; the reason is printed in the job log and included in the release notes. Before anything is built, the `prepare` job checks GHCR and Docker Hub anonymously for the manifest tag and every per-architecture tag (`-amd64`, `-arm64`, `-armv7`) of the requested `build_version`; if any exists and `force_rebuild` is false, the run fails before building and tells you to use a new `build_version` or set `force_rebuild=true`. Registry check errors fail closed, and runs share one fixed concurrency group with cancellation disabled so a second run waits and then meets the prepare preflight. Rerunning failed jobs reuses the successful `prepare` result and rebuilds only the failed architectures, but only while the digest artifacts are kept (1 day); after that, use `force_rebuild=true` or a new `build_version`. Promotion resolves the candidate digest once in both registries (which must agree), requires the `org.supersunho.adguardvpn-cli.base-version` label on every platform (`linux/amd64`, `linux/arm64`, `linux/arm/v7`) at that digest to agree with the pre-release notes, and promotes exactly that digest, failing if the tag moved since the gate. Both workflows also verify the generated release notes contain the anchored `AdGuard VPN CLI Source Version` metadata line matching the approved base version and, when an exception applies, the exact exception line with the approved version and escaped reason before creating a release or promoting images.
 
 1. **Build and verify pre-releases on `beta`.** Run **AdGuard VPN CLI Builder** (`docker-multiarch.yml`) from `beta` with a prerelease `build_version` (for example `2.1.2-beta.1`). Pre-release publishing is inferred from the `-` suffix automatically (`prerelease` input is optional), `latest` image tags are suppressed, and notes are generated from the previous prerelease on the same version line (or the previous stable for `beta.1`).
 2. **Optional curated summary and upgrade notes.** Commit `packaging/release-notes/<MAJOR.MINOR.PATCH>.md` (for example `2.1.2.md`) on `beta` for highlights and migration notes; `${RELEASE_TAG}` and `${PREV_TAG}` inside it are substituted. Without this file, release notes still generate automatically from Conventional Commits and `BREAKING CHANGE:` footers. Exact prerelease summaries can be added as `packaging/release-notes/v<version>.md`.

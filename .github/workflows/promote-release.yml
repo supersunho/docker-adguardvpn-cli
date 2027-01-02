@@ -13,6 +13,12 @@ on:
                 required: true
                 type: string
 
+            outdated_cli_reason:
+                description: "Optional reason to promote a candidate whose stable AdGuard VPN CLI base is older than upstream latest (printed in the log and included in the release notes; never permits unknown or pre-release bases)"
+                required: false
+                default: ""
+                type: string
+
 concurrency:
     group: promote-release
     cancel-in-progress: false
@@ -123,6 +129,123 @@ jobs:
                 printf 'TARGET_COMMIT=%s\n' "$TARGET_COMMIT" >> "$GITHUB_ENV"
                 echo "✅ Existing pre-release resolves to ${TARGET_COMMIT} (contained in origin/main)"
 
+            - name: 🛠️ Set up registry tooling
+              uses: docker/setup-buildx-action@v3
+
+            - name: 🔑 Login to GHCR
+              uses: docker/login-action@v3
+              with:
+                  registry: ${{ env.REGISTRY }}
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: 🔑 Login to Docker Hub
+              uses: docker/login-action@v3
+              with:
+                  username: ${{ secrets.DOCKERHUB_USERNAME }}
+                  password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+            - name: 📌 Resolve candidate image digest
+              id: candidate-digest
+              env:
+                  EXISTING_TAG: ${{ inputs.existing_tag }}
+                  GHCR_IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+                  DOCKERHUB_IMAGE: ${{ env.DOCKERHUB_REPO }}
+              run: |
+                set -euo pipefail
+
+                CANDIDATE_VERSION="${EXISTING_TAG#v}"
+                if ! GHCR_DIGEST=$(docker buildx imagetools inspect "${GHCR_IMAGE}:${CANDIDATE_VERSION}" \
+                        --format '{{.Manifest.Digest}}' 2>/dev/null); then
+                    echo "❌ Could not resolve the candidate image digest from ${GHCR_IMAGE}:${CANDIDATE_VERSION}" >&2
+                    exit 1
+                fi
+                if ! DOCKERHUB_DIGEST=$(docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:${CANDIDATE_VERSION}" \
+                        --format '{{.Manifest.Digest}}' 2>/dev/null); then
+                    echo "❌ Could not resolve the candidate image digest from ${DOCKERHUB_IMAGE}:${CANDIDATE_VERSION}" >&2
+                    exit 1
+                fi
+                for digest in "$GHCR_DIGEST" "$DOCKERHUB_DIGEST"; do
+                    if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                        echo "❌ Candidate image digest is missing or malformed (GHCR=${GHCR_DIGEST}, Docker Hub=${DOCKERHUB_DIGEST})" >&2
+                        exit 1
+                    fi
+                done
+                if [ "$GHCR_DIGEST" != "$DOCKERHUB_DIGEST" ]; then
+                    echo "❌ Candidate image digests differ between registries" >&2
+                    echo "   GHCR=${GHCR_DIGEST} Docker Hub=${DOCKERHUB_DIGEST}" >&2
+                    exit 1
+                fi
+                printf 'CANDIDATE_DIGEST=%s\n' "$GHCR_DIGEST" >> "$GITHUB_ENV"
+                echo "📌 Candidate image digest: ${GHCR_DIGEST} (GHCR and Docker Hub agree)"
+
+            - name: 🛡️ Check AdGuard VPN CLI base version
+              id: cli-version-check
+              env:
+                  EXISTING_TAG: ${{ inputs.existing_tag }}
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  GHCR_IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+                  OUTDATED_CLI_REASON: ${{ inputs.outdated_cli_reason || '' }}
+              run: |
+                set -euo pipefail
+
+                # Read the base CLI version from the anchored Source Version
+                # metadata line in the pre-release notes (bold and bullet formats).
+                PRE_RELEASE_BODY=$(gh release view "$EXISTING_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+                NOTES_VERSION=$(printf '%s\n' "$PRE_RELEASE_BODY" \
+                    | bash packaging/release/release-notes-version.sh 2>/dev/null || true)
+                if [ -z "$NOTES_VERSION" ]; then
+                    echo "❌ Cannot determine the AdGuard VPN CLI base version of ${EXISTING_TAG}: the pre-release notes have no valid 'AdGuard VPN CLI Source Version' label." >&2
+                    echo "Build and test a new beta with the current AdGuard VPN CLI, then promote that beta instead." >&2
+                    exit 1
+                fi
+
+                # Verify every platform of the immutable digest that the gate
+                # approved. Missing or unreadable labels block promotion.
+                IMAGE_LABEL="org.supersunho.adguardvpn-cli.base-version"
+                if ! [[ "${CANDIDATE_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                    echo "❌ Candidate digest is missing or malformed: '${CANDIDATE_DIGEST:-}'" >&2
+                    exit 1
+                fi
+                normalize_label() {
+                    local value="$1"
+                    value="${value#v}"
+                    value="${value%-release}"
+                    printf '%s' "$value"
+                }
+                for platform in linux/amd64 linux/arm64 linux/arm/v7; do
+                    if ! labels=$(docker buildx imagetools inspect "${GHCR_IMAGE}@${CANDIDATE_DIGEST}" \
+                            --format '{{json (index .Image "'"${platform}"'").Config.Labels}}' 2>/dev/null); then
+                        echo "❌ Could not read the ${platform} ${IMAGE_LABEL} label from ${GHCR_IMAGE}@${CANDIDATE_DIGEST}." >&2
+                        echo "Build and test a new beta with the current AdGuard VPN CLI, then promote that beta instead." >&2
+                        exit 1
+                    fi
+                    platform_label=$(printf '%s' "$labels" | jq -r --arg key "$IMAGE_LABEL" \
+                        'if type == "object" then .[$key] // empty else empty end' 2>/dev/null || true)
+                    if [ -z "$platform_label" ]; then
+                        echo "❌ Candidate image ${platform} has no ${IMAGE_LABEL} label (base version cannot be verified)." >&2
+                        echo "Build and test a new beta with the current AdGuard VPN CLI, then promote that beta instead." >&2
+                        exit 1
+                    fi
+                    if [ "$(normalize_label "$platform_label")" != "$(normalize_label "$NOTES_VERSION")" ]; then
+                        echo "❌ Candidate image ${platform} ${IMAGE_LABEL} label (${platform_label}) disagrees with the pre-release notes (${NOTES_VERSION})." >&2
+                        echo "Build and test a new beta with the current AdGuard VPN CLI, then promote that beta instead." >&2
+                        exit 1
+                    fi
+                    echo "✅ Candidate image ${platform} label matches the pre-release notes: ${NOTES_VERSION}"
+                done
+
+                # Fails closed on an unreachable API, malformed answer, newer,
+                # older without a published release, unknown, or pre-release
+                # base. Runs before any tag, image, or release is changed.
+                GITHUB_TOKEN="${GH_TOKEN:-}" \
+                CLI_VERSION="$NOTES_VERSION" \
+                OUTDATED_CLI_REASON="${OUTDATED_CLI_REASON:-}" \
+                    bash packaging/release/check-cli-version.sh
+
+                printf 'SOURCE_VERSION=%s\n' "$NOTES_VERSION" >> "$GITHUB_ENV"
+                echo "✅ AdGuard VPN CLI base version approved: ${NOTES_VERSION}"
+
             - name: 🏷️ Prepare stable tag
               env:
                   EXISTING_TAG: ${{ inputs.existing_tag }}
@@ -153,24 +276,14 @@ jobs:
                         exit 1
                     fi
                 done
-
-                # Carry forward the upstream CLI version from the pre-release notes.
-                # Match only the explicit Source Version label — never the title line
-                # "# AdGuard VPN CLI <release-tag>" — and support backticked values.
-                PRE_RELEASE_BODY=$(gh release view "$EXISTING_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
-                SOURCE_VERSION=$(printf '%s\n' "$PRE_RELEASE_BODY" \
-                    | grep -E 'AdGuard VPN CLI Source Version' \
-                    | head -n1 \
-                    | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*' \
-                    | head -n1 || true)
-                printf 'SOURCE_VERSION=%s\n' "$SOURCE_VERSION" >> "$GITHUB_ENV"
-                echo "✅ Verified 3 digest assets (upstream CLI version: ${SOURCE_VERSION:-unknown})"
+                echo "✅ Verified 3 digest assets"
 
             - name: 📝 Generate release notes
               env:
                   EXISTING_TAG: ${{ inputs.existing_tag }}
                   PROMOTE_TAG: ${{ inputs.promote_to }}
                   SOURCE_VERSION: ${{ env.SOURCE_VERSION }}
+                  OUTDATED_CLI_REASON: ${{ steps.cli-version-check.outputs.outdated_cli_reason }}
               run: |
                 set -euo pipefail
                 # Stable notes always span from the previous stable release to the
@@ -180,25 +293,22 @@ jobs:
                 PRERELEASE=false \
                 TARGET_COMMIT="$TARGET_COMMIT" \
                 PROMOTED_FROM="$EXISTING_TAG" \
+                OUTDATED_CLI_REASON="${OUTDATED_CLI_REASON:-}" \
                 OUTPUT_FILE=/tmp/release-notes.md \
                   bash packaging/release/release-notes.sh
                 echo "✅ Generated cumulative release notes"
 
-            - name: 🛠️ Set up registry tooling
-              uses: docker/setup-buildx-action@v3
-
-            - name: 🔑 Login to GHCR
-              uses: docker/login-action@v3
-              with:
-                  registry: ${{ env.REGISTRY }}
-                  username: ${{ github.actor }}
-                  password: ${{ secrets.GITHUB_TOKEN }}
-
-            - name: 🔑 Login to Docker Hub
-              uses: docker/login-action@v3
-              with:
-                  username: ${{ secrets.DOCKERHUB_USERNAME }}
-                  password: ${{ secrets.DOCKERHUB_TOKEN }}
+            - name: 🔎 Verify generated release notes
+              env:
+                  NOTES_FILE: /tmp/release-notes.md
+                  SOURCE_VERSION: ${{ env.SOURCE_VERSION }}
+                  OUTDATED_CLI_REASON: ${{ steps.cli-version-check.outputs.outdated_cli_reason }}
+              run: |
+                set -euo pipefail
+                # Main's notes tooling may be older than the release gate; block
+                # before any registry tag or release mutation if the base version
+                # or exception reason is missing from the generated notes.
+                bash packaging/release/verify-release-notes.sh
 
             - name: 🐳 Promote multi-arch container images
               env:
@@ -209,44 +319,52 @@ jobs:
               run: |
                 set -euo pipefail
 
-                SOURCE_VERSION="${EXISTING_TAG#v}"
-                TARGET_VERSION="${PROMOTE_TAG#v}"
-                SOURCE_DIGEST=$(docker buildx imagetools inspect "${GHCR_IMAGE}:${SOURCE_VERSION}" \
-                    --format '{{.Manifest.Digest}}')
-                DOCKERHUB_DIGEST=$(docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:${SOURCE_VERSION}" \
-                    --format '{{.Manifest.Digest}}')
-                if [ -z "$SOURCE_DIGEST" ] || [ "$SOURCE_DIGEST" != "$DOCKERHUB_DIGEST" ]; then
-                    echo "❌ Pre-release digests differ between registries or are empty" >&2
-                    echo "   GHCR=${SOURCE_DIGEST} Docker Hub=${DOCKERHUB_DIGEST}" >&2
+                if ! [[ "${CANDIDATE_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                    echo "❌ Recorded candidate digest is missing or malformed: '${CANDIDATE_DIGEST:-}'" >&2
                     exit 1
                 fi
-                printf 'SOURCE_DIGEST=%s\n' "$SOURCE_DIGEST" >> "$GITHUB_ENV"
+                SOURCE_VERSION="${EXISTING_TAG#v}"
+                TARGET_VERSION="${PROMOTE_TAG#v}"
+
+                # The recorded CANDIDATE_DIGEST is authoritative; SOURCE_DIGEST
+                # and DOCKERHUB_DIGEST are never re-resolved from mutable tags.
+                # Fail if either mutable source tag moved after the gate resolved
+                # the digest; promote only the digest that was approved.
+                for image in "$GHCR_IMAGE" "$DOCKERHUB_IMAGE"; do
+                    current_digest=$(docker buildx imagetools inspect "${image}:${SOURCE_VERSION}" \
+                        --format '{{.Manifest.Digest}}' 2>/dev/null || true)
+                    if [ "$current_digest" != "$CANDIDATE_DIGEST" ]; then
+                        echo "❌ Candidate image tag moved after the base-version gate: ${image}:${SOURCE_VERSION}" >&2
+                        echo "   gated=${CANDIDATE_DIGEST} current=${current_digest:-<unreadable>}" >&2
+                        exit 1
+                    fi
+                done
 
                 for image in "$GHCR_IMAGE" "$DOCKERHUB_IMAGE"; do
-                    source_ref="${image}@${SOURCE_DIGEST}"
+                    source_ref="${image}@${CANDIDATE_DIGEST}"
                     target_ref="${image}:${TARGET_VERSION}"
 
                     existing_target_digest=$(docker buildx imagetools inspect "$target_ref" \
                         --format '{{.Manifest.Digest}}' 2>/dev/null || true)
                     if [ -n "$existing_target_digest" ]; then
-                        if [ "$existing_target_digest" != "$SOURCE_DIGEST" ]; then
+                        if [ "$existing_target_digest" != "$CANDIDATE_DIGEST" ]; then
                             echo "❌ Stable image tag points to a different digest: ${target_ref}" >&2
-                            echo "   source=${SOURCE_DIGEST} existing=${existing_target_digest}" >&2
+                            echo "   gated=${CANDIDATE_DIGEST} existing=${existing_target_digest}" >&2
                             exit 1
                         fi
-                        echo "♻️ Stable image tag already matches source digest: ${target_ref}"
+                        echo "♻️ Stable image tag already matches gated digest: ${target_ref}"
                     else
                         echo "🏷️ Retagging ${source_ref} → ${target_ref}"
                         docker buildx imagetools create --tag "$target_ref" "$source_ref"
                     fi
                     target_digest=$(docker buildx imagetools inspect "$target_ref" \
                         --format '{{.Manifest.Digest}}')
-                    if [ "$SOURCE_DIGEST" != "$target_digest" ]; then
+                    if [ "$CANDIDATE_DIGEST" != "$target_digest" ]; then
                         echo "❌ Digest mismatch after promotion for ${image}" >&2
-                        echo "   source=${SOURCE_DIGEST} target=${target_digest}" >&2
+                        echo "   gated=${CANDIDATE_DIGEST} target=${target_digest}" >&2
                         exit 1
                     fi
-                    echo "✅ ${target_ref} matches source digest ${SOURCE_DIGEST}"
+                    echo "✅ ${target_ref} matches gated digest ${CANDIDATE_DIGEST}"
                 done
 
             - name: 🏷️ Push stable tag
@@ -302,17 +420,22 @@ jobs:
                   DOCKERHUB_IMAGE: ${{ env.DOCKERHUB_REPO }}
               run: |
                 set -euo pipefail
+                if ! [[ "${CANDIDATE_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                    echo "❌ Recorded candidate digest is missing or malformed: '${CANDIDATE_DIGEST:-}'" >&2
+                    exit 1
+                fi
                 TARGET_VERSION="${PROMOTE_TAG#v}"
                 for image in "$GHCR_IMAGE" "$DOCKERHUB_IMAGE"; do
                     target_ref="${image}:${TARGET_VERSION}"
                     latest_ref="${image}:latest"
                     target_digest=$(docker buildx imagetools inspect "$target_ref" \
                         --format '{{.Manifest.Digest}}')
-                    if [ "$target_digest" != "$SOURCE_DIGEST" ]; then
+                    if [ "$target_digest" != "$CANDIDATE_DIGEST" ]; then
                         echo "❌ Stable digest changed for ${target_ref} before moving latest" >&2
+                        echo "   gated=${CANDIDATE_DIGEST} target=${target_digest}" >&2
                         exit 1
                     fi
-                    docker buildx imagetools create --tag "$latest_ref" "${image}@${SOURCE_DIGEST}"
+                    docker buildx imagetools create --tag "$latest_ref" "${image}@${CANDIDATE_DIGEST}"
                     latest_digest=$(docker buildx imagetools inspect "$latest_ref" \
                         --format '{{.Manifest.Digest}}')
                     if [ "$target_digest" != "$latest_digest" ]; then
@@ -320,7 +443,7 @@ jobs:
                         echo "   target=${target_digest} latest=${latest_digest}" >&2
                         exit 1
                     fi
-                    echo "✅ ${latest_ref} matches stable digest ${target_digest}"
+                    echo "✅ ${latest_ref} matches gated digest ${target_digest}"
                 done
 
             - name: 🔄 Update Git latest tag

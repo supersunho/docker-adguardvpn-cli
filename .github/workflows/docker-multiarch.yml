@@ -20,6 +20,12 @@ on:
                 default: "latest"
                 type: string
 
+            outdated_cli_reason:
+                description: "Optional reason to ship an older stable AdGuard VPN CLI base (printed in the log and included in the release notes; never permits unknown or pre-release bases)"
+                required: false
+                default: ""
+                type: string
+
             build_version:
                 description: "Project image and release version (e.g., 2.0.0-beta.1)"
                 required: true
@@ -38,7 +44,7 @@ on:
                 type: boolean
 
             force_rebuild:
-                description: "Force rebuild even if image exists"
+                description: "Rebuild and overwrite existing image tags for this build_version (default fails before building when any tag already exists)"
                 required: false
                 default: false
                 type: boolean
@@ -50,8 +56,11 @@ on:
                 type: boolean
 
 concurrency:
-    group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event.inputs.build_version || github.event.inputs.source_version || 'latest' }}
-    cancel-in-progress: true
+    # workflow_dispatch is the only trigger, so serializing all runs does not
+    # delay other event types. A second run waits and then meets the prepare
+    # preflight; a partly finished publication must not be cancelled.
+    group: adguardvpn-cli-image-publish
+    cancel-in-progress: false
 
 env:
     REGISTRY: ghcr.io
@@ -74,7 +83,6 @@ jobs:
             SOURCE_VERSION_INPUT: ${{ inputs.source_version || 'latest' }}
             BUILD_VERSION_INPUT: ${{ inputs.build_version }}
             PRERELEASE_INPUT: ${{ inputs.prerelease || false }}
-            FORCE_REBUILD_INPUT: ${{ inputs.force_rebuild || 'false' }}
         outputs:
             source_version: ${{ steps.get-version.outputs.source_version }}
             source_version_clean: ${{ steps.get-version.outputs.source_version_clean }}
@@ -87,9 +95,13 @@ jobs:
             prerelease: ${{ steps.get-version.outputs.prerelease }}
             publish_latest: ${{ steps.get-version.outputs.publish_latest }}
             release_tag: ${{ steps.get-version.outputs.release_tag }}
+            outdated_cli_reason: ${{ steps.cli-version-check.outputs.outdated_cli_reason }}
             matrix: ${{ steps.generate-matrix.outputs.matrix }}
 
         steps:
+            - name: 📥 Checkout repository
+              uses: actions/checkout@v4
+
             - name: 🔍 Determine source and build versions
               id: get-version
               env:
@@ -210,6 +222,87 @@ jobs:
                     "release_tag=$RELEASE_TAG" \
                     >> "$GITHUB_OUTPUT"
 
+            - name: 🛡️ Check AdGuard VPN CLI base version
+              id: cli-version-check
+              env:
+                CLI_VERSION: ${{ steps.get-version.outputs.source_version }}
+                OUTDATED_CLI_REASON: ${{ inputs.outdated_cli_reason || '' }}
+                GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                # Fails closed on an older, unknown, or pre-release base before
+                # any image is built or pushed.
+                bash packaging/release/check-cli-version.sh
+
+            - name: 🔍 Preflight existing image tags
+              env:
+                BUILD_VERSION_TAG: ${{ steps.get-version.outputs.build_version_tag }}
+                FORCE_REBUILD_INPUT: ${{ inputs.force_rebuild || 'false' }}
+                GHCR_REPO: ${{ env.IMAGE_NAME }}
+                DOCKERHUB_REPO: ${{ env.DOCKERHUB_REPO }}
+              run: |
+                set -euo pipefail
+                # Read-only anonymous checks of the version-specific tags in both
+                # registries. A missing tag is HTTP 404; any other failed check or
+                # non-200/404 answer fails closed before anything is built.
+                ghcr_repo="${GHCR_REPO,,}"
+                tags=("$BUILD_VERSION_TAG" "$BUILD_VERSION_TAG-amd64" "$BUILD_VERSION_TAG-arm64" "$BUILD_VERSION_TAG-armv7")
+                fail_check() {
+                  echo "❌ Could not check existing image tags: $*" >&2
+                  exit 1
+                }
+
+                if ! ghcr_token=$(curl --fail --silent --show-error \
+                      --connect-timeout 10 --max-time 20 \
+                      "https://ghcr.io/token?service=ghcr.io&scope=repository:${ghcr_repo}:pull" 2>/dev/null \
+                      | jq -er '.token // empty' 2>/dev/null); then
+                  fail_check "anonymous GHCR pull token request failed for ${ghcr_repo}."
+                fi
+
+                found=()
+                for tag in "${tags[@]}"; do
+                  curl_rc=0
+                  ghcr_status=$(curl --silent --show-error \
+                    --connect-timeout 10 --max-time 20 --retry 2 --retry-delay 2 \
+                    --head --output /dev/null --write-out '%{http_code}' \
+                    -H "Authorization: Bearer ${ghcr_token}" \
+                    -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+                    "https://ghcr.io/v2/${ghcr_repo}/manifests/${tag}" 2>/dev/null) || curl_rc=$?
+                  if [ "$curl_rc" -ne 0 ]; then
+                    fail_check "GHCR request failed for ${ghcr_repo}:${tag}."
+                  fi
+                  case "$ghcr_status" in
+                    200) found+=("GHCR ${ghcr_repo}:${tag}") ;;
+                    404) ;;
+                    *) fail_check "GHCR returned HTTP ${ghcr_status} for ${ghcr_repo}:${tag}." ;;
+                  esac
+
+                  curl_rc=0
+                  hub_status=$(curl --silent --show-error \
+                    --connect-timeout 10 --max-time 20 --retry 2 --retry-delay 2 \
+                    --output /dev/null --write-out '%{http_code}' \
+                    "https://hub.docker.com/v2/repositories/${DOCKERHUB_REPO}/tags/${tag}" 2>/dev/null) || curl_rc=$?
+                  if [ "$curl_rc" -ne 0 ]; then
+                    fail_check "Docker Hub request failed for ${DOCKERHUB_REPO}:${tag}."
+                  fi
+                  case "$hub_status" in
+                    200) found+=("Docker Hub ${DOCKERHUB_REPO}:${tag}") ;;
+                    404) ;;
+                    *) fail_check "Docker Hub returned HTTP ${hub_status} for ${DOCKERHUB_REPO}:${tag}." ;;
+                  esac
+                done
+
+                if [ "${#found[@]}" -gt 0 ]; then
+                  if [ "$FORCE_REBUILD_INPUT" = "true" ]; then
+                    echo "⚠️ Existing tags found; force_rebuild=true will rebuild and overwrite: ${found[*]}"
+                  else
+                    echo "❌ Image tags for build_version ${BUILD_VERSION_TAG} already exist: ${found[*]}" >&2
+                    echo "Use a new build_version or set force_rebuild=true to rebuild and overwrite them." >&2
+                    exit 1
+                  fi
+                else
+                  echo "✅ No existing image tags for build_version ${BUILD_VERSION_TAG} in GHCR or Docker Hub."
+                fi
+
             - name: 🏗️ Generate build matrix
               id: generate-matrix
               run: |
@@ -303,9 +396,6 @@ jobs:
         strategy:
             matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
             fail-fast: false
-        env:
-            FORCE_REBUILD_INPUT: ${{ inputs.force_rebuild || 'false' }}
-            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         steps:
             - name: 🎯 Display build target information
               run: |
@@ -316,45 +406,8 @@ jobs:
                   echo "🏗️ Architecture: ${{ matrix.arch }}"
                   echo "📦 Platform: ${{ matrix.platform }}"
 
-            - name: 🔍 Check existing images via registry API
-              id: check-images
-              env:
-                FORCE_REBUILD_INPUT: ${{ inputs.force_rebuild || 'false' }}
-                GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-              run: |
-                  IMAGE_TAG="${{ needs.prepare.outputs.build_version_tag }}-${{ matrix.arch }}"
-                  echo "🔍 Checking if image exists: $IMAGE_TAG"
-
-                  if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "$FORCE_REBUILD_INPUT" = "true" ]; then
-                    echo "🔄 Force rebuild enabled via workflow_dispatch"
-                    echo "build_image=true" >> "$GITHUB_OUTPUT"
-                    exit 0
-                  fi
-
-                  TOKEN="$GITHUB_TOKEN"
-                  REPO_NAME=$(echo "${{ github.repository }}" | cut -d'/' -f2)
-
-                  echo "🔍 Checking GHCR for existing image..."
-                  GHCR_RESPONSE=$(curl -s -H "Authorization: Bearer $TOKEN" \
-                    "https://api.github.com/user/packages/container/$REPO_NAME/versions" 2>/dev/null || echo '[]')
-
-                  if echo "$GHCR_RESPONSE" | jq -e --arg TAG "$IMAGE_TAG" '.[] | select(.metadata.container.tags[]? == $TAG)' >/dev/null 2>&1; then
-                    echo "✅ Image $IMAGE_TAG already exists in GHCR"
-                    if [ "$FORCE_REBUILD_INPUT" = "true" ]; then
-                      echo "🔄 Force rebuild enabled, proceeding anyway"
-                      echo "build_image=true" >> "$GITHUB_OUTPUT"
-                    else
-                      echo "⏭️ Skipping build (image exists, use force_rebuild to override)"
-                      echo "build_image=false" >> "$GITHUB_OUTPUT"
-                    fi
-                  else
-                    echo "❌ Image $IMAGE_TAG not found in GHCR, proceeding with build"
-                    echo "build_image=true" >> "$GITHUB_OUTPUT"
-                  fi
-
             - name: 🏷️ Prepare image tags
               id: image-tags
-              if: steps.check-images.outputs.build_image == 'true'
               env:
                 IMAGE_VERSION: ${{ needs.prepare.outputs.build_version_tag }}
                 PUBLISH_LATEST: ${{ needs.prepare.outputs.publish_latest }}
@@ -374,17 +427,14 @@ jobs:
                   } >> "$GITHUB_OUTPUT"
 
             - name: 📥 Checkout repository
-              if: steps.check-images.outputs.build_image == 'true'
               uses: actions/checkout@v4
 
             - name: 🛠️ Set up QEMU
-              if: steps.check-images.outputs.build_image == 'true'
               uses: docker/setup-qemu-action@v3
               with:
                   platforms: ${{ matrix.platform }}
 
             - name: 🛠️ Set up Docker Buildx
-              if: steps.check-images.outputs.build_image == 'true'
               uses: docker/setup-buildx-action@v3
               with:
                   driver: docker-container
@@ -398,20 +448,17 @@ jobs:
                   password: ${{ secrets.GITHUB_TOKEN }}
 
             - name: 🔑 Login to Docker Hub
-              if: steps.check-images.outputs.build_image == 'true'
               uses: docker/login-action@v3
               with:
                   username: ${{ secrets.DOCKERHUB_USERNAME }}
                   password: ${{ secrets.DOCKERHUB_TOKEN }}
 
             - name: 📦 Initialize cache directories
-              if: steps.check-images.outputs.build_image == 'true'
               run: |
                   mkdir -p /tmp/apt-cache /tmp/apt-lib
                   echo "📁 Cache directories initialized"
 
             - name: 💾 Cache build dependencies
-              if: steps.check-images.outputs.build_image == 'true'
               uses: actions/cache@v4
               id: system-cache
               with:
@@ -423,7 +470,6 @@ jobs:
                       ${{ env.CACHE_VERSION }}-adguard-cache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.arch }}-
 
             - name: 🚀 Build and push (${{ matrix.platform }})
-              if: steps.check-images.outputs.build_image == 'true'
               id: build
               uses: docker/build-push-action@v5
               with:
@@ -443,7 +489,7 @@ jobs:
                   sbom: true
 
             - name: 🧪 Comprehensive container verification
-              if: steps.check-images.outputs.build_image == 'true' && github.event.inputs.verify_build == 'true'
+              if: github.event.inputs.verify_build == 'true'
               run: |
                   set -euo pipefail
 
@@ -464,28 +510,19 @@ jobs:
 
                   echo "🎉 Verification completed for ${{ matrix.arch }}!"
 
-            - name: 📄 Export or resolve digest
+            - name: 📄 Export build digest
               run: |
                   set -euo pipefail
-                  mkdir -p /tmp/digests/${{ matrix.arch }}
-                  if [ "${{ steps.check-images.outputs.build_image }}" = "true" ] && [ -n "${{ steps.build.outputs.digest }}" ]; then
-                    # Build path: use the digest from the build output
-                    echo "${{ steps.build.outputs.digest }}" > /tmp/digests/${{ matrix.arch }}/digest.txt
-                    echo "📝 Using build digest for ${{ matrix.arch }}"
-                  else
-                    # Skip path: resolve the existing image digest from the registry
-                    echo "🔍 Resolving existing image digest for ${{ matrix.arch }}..."
-                    IMAGE_TAG="${{ needs.prepare.outputs.build_version_tag }}-${{ matrix.arch }}"
-                    IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${IMAGE_TAG}"
-                    DIGEST=$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}' 2>/dev/null || true)
-                    if [ -n "$DIGEST" ]; then
-                      echo "$DIGEST" > /tmp/digests/${{ matrix.arch }}/digest.txt
-                      echo "📝 Resolved digest for existing ${{ matrix.arch }} image: ${DIGEST}"
-                    else
-                      echo "❌ Could not resolve digest for ${{ matrix.arch }} (image may not exist in registry)"
-                      exit 1
-                    fi
+                  # Export or resolve digest: build-only path, there is no skip
+                  # branch because prepare rejects existing build tags.
+                  DIGEST="${{ steps.build.outputs.digest }}"
+                  if [ -z "$DIGEST" ]; then
+                    echo "❌ Missing build digest for ${{ matrix.arch }}" >&2
+                    exit 1
                   fi
+                  mkdir -p /tmp/digests/${{ matrix.arch }}
+                  echo "$DIGEST" > /tmp/digests/${{ matrix.arch }}/digest.txt
+                  echo "📝 Using build digest for ${{ matrix.arch }}: ${DIGEST}"
 
             - name: 📤 Upload digest artifact
               uses: actions/upload-artifact@v4
@@ -543,26 +580,32 @@ jobs:
                   PUBLISH_LATEST="${{ needs.prepare.outputs.publish_latest }}"
                   echo "📦 Creating multi-arch manifests for version: $VERSION"
 
-                  # Verify all three required architectures have digests
+                  # Require exactly one valid sha256 digest per architecture from build artifacts.
                   REQUIRED_ARCHS=(amd64 arm64 armv7)
-                  MISSING=""
+                  ARCH_DIGESTS=()
+                  INVALID=""
+                  DIGEST_RE='^sha256:[0-9a-f]{64}$'
                   for arch in "${REQUIRED_ARCHS[@]}"; do
-                    if [ -f "/tmp/digests/digests-$arch/digest.txt" ]; then
-                      DIGEST=$(cat "/tmp/digests/digests-$arch/digest.txt" | head -1)
-                      if [ -n "$DIGEST" ] && [ "$DIGEST" != "FAILED" ]; then
-                        echo "✅ Confirmed $arch image: ${DIGEST}"
-                      else
-                        echo "❌ $arch digest is empty or marked failed"
-                        MISSING="$MISSING $arch"
-                      fi
-                    else
+                    DIGEST_FILE="/tmp/digests/digests-$arch/digest.txt"
+                    if [ ! -f "$DIGEST_FILE" ]; then
                       echo "❌ $arch digest artifact not found"
-                      MISSING="$MISSING $arch"
+                      INVALID="$INVALID $arch"
+                      ARCH_DIGESTS+=("")
+                      continue
+                    fi
+                    DIGEST=$(cat "$DIGEST_FILE")
+                    if [[ "$DIGEST" =~ $DIGEST_RE ]]; then
+                      echo "✅ Confirmed $arch digest: ${DIGEST}"
+                      ARCH_DIGESTS+=("$DIGEST")
+                    else
+                      echo "❌ $arch digest is missing, malformed, or not a single sha256 digest"
+                      INVALID="$INVALID $arch"
+                      ARCH_DIGESTS+=("")
                     fi
                   done
 
-                  if [ -n "$MISSING" ]; then
-                    echo "❌ Cannot create manifests — missing architectures:$MISSING"
+                  if [ -n "$INVALID" ]; then
+                    echo "❌ Cannot create manifests — missing or invalid architecture digests:$INVALID"
                     exit 1
                   fi
 
@@ -575,27 +618,21 @@ jobs:
                       PREFIX="${{ env.DOCKERHUB_REPO }}"
                     fi
 
-                    ARCH_IMAGES=()
-
-                    for arch in "${REQUIRED_ARCHS[@]}"; do
-                      ARCH_IMAGES+=("${PREFIX}:${VERSION}-${arch}")
+                    DIGEST_REFS=()
+                    for i in "${!REQUIRED_ARCHS[@]}"; do
+                      DIGEST_REFS+=("${PREFIX}@${ARCH_DIGESTS[$i]}")
                     done
 
                     echo "🏗️ Creating version manifest: ${PREFIX}:${VERSION}"
                     docker buildx imagetools create \
                       --tag "${PREFIX}:${VERSION}" \
-                      "${ARCH_IMAGES[@]}"
+                      "${DIGEST_REFS[@]}"
 
                     if [ "$PUBLISH_LATEST" = "true" ]; then
-                      LATEST_ARCH_IMAGES=()
-                      for arch in "${REQUIRED_ARCHS[@]}"; do
-                        LATEST_ARCH_IMAGES+=("${PREFIX}:latest-${arch}")
-                      done
-
                       echo "🏗️ Creating latest manifest: ${PREFIX}:latest"
                       docker buildx imagetools create \
                         --tag "${PREFIX}:latest" \
-                        "${LATEST_ARCH_IMAGES[@]}"
+                        "${DIGEST_REFS[@]}"
                     else
                       echo "⏭️ Skipping latest manifest for pre-release"
                     fi
@@ -725,6 +762,7 @@ jobs:
                   RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
                   SOURCE_VERSION: ${{ needs.prepare.outputs.source_version }}
                   PRERELEASE_FLAG: ${{ needs.prepare.outputs.prerelease }}
+                  OUTDATED_CLI_REASON: ${{ needs.prepare.outputs.outdated_cli_reason }}
                   TARGET_COMMIT: ${{ github.sha }}
               run: |
                   set -euo pipefail
@@ -741,10 +779,23 @@ jobs:
                   RELEASE_TAG="$RELEASE_TAG" \
                   SOURCE_VERSION="$SOURCE_VERSION" \
                   PRERELEASE="$PRERELEASE_FLAG" \
+                  OUTDATED_CLI_REASON="${OUTDATED_CLI_REASON:-}" \
                   TARGET_COMMIT="$TARGET_COMMIT" \
                   OUTPUT_FILE=/tmp/release-notes.md \
                   GITHUB_OUTPUT="$GITHUB_OUTPUT" \
                     bash /tmp/release-tooling/packaging/release/release-notes.sh
+
+            - name: 🔎 Verify generated release notes
+              env:
+                  NOTES_FILE: /tmp/release-notes.md
+                  SOURCE_VERSION: ${{ needs.prepare.outputs.source_version }}
+                  OUTDATED_CLI_REASON: ${{ needs.prepare.outputs.outdated_cli_reason }}
+              run: |
+                  set -euo pipefail
+                  # Main's notes tooling may be older than the release gate; block
+                  # before creating the release if the base version or exception
+                  # reason is missing from the generated notes.
+                  bash packaging/release/verify-release-notes.sh
 
             - name: 🏷️ Create GitHub Release draft
               id: github-release

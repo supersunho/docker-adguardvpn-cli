@@ -46,6 +46,7 @@ for _module in \
     firewall_mode.sh \
     firewall_lifecycle.sh \
     reconnect.sh \
+    cli_version.sh \
     dns_address.sh \
     firewall_dns.sh \
     firewall_runtime.sh \
